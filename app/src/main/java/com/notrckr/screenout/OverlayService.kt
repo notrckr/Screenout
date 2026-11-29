@@ -98,7 +98,7 @@ class OverlayService : Service() {
         capturer = ScreenCapturer(
             context = this,
             background = Handler(thread.looper),
-            listener = { thumbnail, uri -> onCaptureFinished(thumbnail, uri) },
+            listener = { thumbnail, uri, failure -> onCaptureFinished(thumbnail, uri, failure) },
         )
         registerComponentCallbacks(configCallbacks)
         callbacksRegistered = true
@@ -279,7 +279,7 @@ class OverlayService : Service() {
         mainHandler.postDelayed(settleAndCapture, CAPTURE_SETTLE_MS)
     }
 
-    private fun onCaptureFinished(thumbnail: Bitmap?, uri: Uri?) {
+    private fun onCaptureFinished(thumbnail: Bitmap?, uri: Uri?, failure: CaptureFailure) {
         captureInFlight = false
         if (shuttingDown) {
             thumbnail?.recycle()
@@ -287,18 +287,37 @@ class OverlayService : Service() {
         }
         restoreBubble()
         if (uri != null && thumbnail != null) {
-            shotPreview?.show(
+            val shown = shotPreview?.show(
                 thumbnail = thumbnail,
                 onOpen = { openPreview(uri) },
                 onEdit = { openEditor(uri) },
                 onShare = { shareScreenshot(uri) },
                 onDelete = { deleteScreenshot(uri) },
-            )
-            feedbackSaved(uri)
+            ) == true
+            if (shown) {
+                notifySaved(uri, thumbnail, getString(R.string.screenshot_saved))
+            } else {
+                Log.e(TAG, "Result overlay was not shown; using the notification")
+                notifySaved(uri, thumbnail, getString(R.string.screenshot_reason_preview))
+                thumbnail.recycle()
+            }
         } else {
             thumbnail?.recycle()
-            feedback(R.string.screenshot_failed)
+            val reason = failureReason(failure)
+            Log.e(TAG, "Screenshot failed: $reason")
+            notifyFailure(reason)
         }
+    }
+
+    private fun failureReason(failure: CaptureFailure): String {
+        val detail = when (failure) {
+            CaptureFailure.NoDisplay -> R.string.screenshot_reason_no_display
+            CaptureFailure.NoFrame -> R.string.screenshot_reason_no_frame
+            CaptureFailure.Unreadable -> R.string.screenshot_reason_unreadable
+            CaptureFailure.NotSaved -> R.string.screenshot_reason_save
+            CaptureFailure.None -> R.string.screenshot_failed
+        }
+        return getString(R.string.screenshot_failed_reason, getString(detail))
     }
 
     private fun requestConsent() {
@@ -420,31 +439,60 @@ class OverlayService : Service() {
     }
 
     private fun feedback(messageRes: Int) {
-        notifyResult(getString(messageRes), launcherIntent(this))
+        val message = getString(messageRes)
+        Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+        notifyResult(message, launcherIntent(this))
     }
 
-    private fun feedbackSaved(uri: Uri) {
-        notifyResult(getString(R.string.screenshot_saved), PreviewActivity.intent(this, uri))
+    private fun notifyFailure(message: String) {
+        Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+        notifyResult(message, launcherIntent(this), thumbnail = null)
     }
 
-    private fun notifyResult(message: String, openIntent: Intent) {
+    private fun notifySaved(uri: Uri, thumbnail: Bitmap, message: String) {
         Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+        notifyResult(message, PreviewActivity.intent(this, uri), thumbnail, uri)
+    }
+
+    private fun notifyResult(
+        message: String,
+        openIntent: Intent,
+        thumbnail: Bitmap? = null,
+        uri: Uri? = null,
+    ) {
         val manager = getSystemService(NotificationManager::class.java) ?: return
-        val open = PendingIntent.getActivity(
-            this,
-            REQUEST_RESULT,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
-        val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val open = PendingIntent.getActivity(this, REQUEST_RESULT, openIntent, flags)
+        val builder = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bubble)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
             .setContentIntent(open)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .build()
-        manager.notify(RESULT_NOTIFICATION_ID, notification)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+        if (thumbnail != null) {
+            val icon = thumbnail.copy(thumbnail.config ?: Bitmap.Config.ARGB_8888, false)
+            builder.setLargeIcon(icon)
+            builder.setStyle(NotificationCompat.BigPictureStyle().bigPicture(icon).bigLargeIcon(null as Bitmap?))
+        }
+        if (uri != null) {
+            val edit = PendingIntent.getActivity(
+                this,
+                REQUEST_EDIT,
+                EditorActivity.intent(this, uri),
+                flags,
+            )
+            val shareIntent = Intent.createChooser(
+                ScreenshotIntents.share(this, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                getString(R.string.share_screenshot),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            val share = PendingIntent.getActivity(this, REQUEST_SHARE, shareIntent, flags)
+            builder.addAction(0, getString(R.string.edit_screenshot), edit)
+            builder.addAction(0, getString(R.string.share_screenshot), share)
+        }
+        manager.notify(RESULT_NOTIFICATION_ID, builder.build())
     }
 
     private fun createChannels() {
@@ -464,7 +512,7 @@ class OverlayService : Service() {
             val channel = NotificationChannel(
                 RESULT_CHANNEL_ID,
                 getString(R.string.result_channel_name),
-                NotificationManager.IMPORTANCE_DEFAULT,
+                NotificationManager.IMPORTANCE_HIGH,
             ).apply {
                 description = getString(R.string.result_channel_description)
                 setSound(null, null)
@@ -517,12 +565,14 @@ class OverlayService : Service() {
     companion object {
         private const val TAG = "OverlayService"
         private const val CHANNEL_ID = "screenout_bubble"
-        private const val RESULT_CHANNEL_ID = "screenout_shots"
+        private const val RESULT_CHANNEL_ID = "screenout_shots_v2"
         private const val NOTIFICATION_ID = 1001
         private const val RESULT_NOTIFICATION_ID = 1002
         private const val REQUEST_OPEN = 1
         private const val REQUEST_STOP = 2
         private const val REQUEST_RESULT = 3
+        private const val REQUEST_EDIT = 4
+        private const val REQUEST_SHARE = 5
         private const val CAPTURE_SETTLE_MS = 300L
 
         private const val ACTION_START = "com.notrckr.screenout.action.START"

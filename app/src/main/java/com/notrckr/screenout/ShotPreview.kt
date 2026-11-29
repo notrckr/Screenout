@@ -29,20 +29,27 @@ internal class ShotPreview(private val context: Context) {
     private var touching = false
     private val dismiss = Runnable { hide() }
 
+    /** @return false when the overlay could not be added. The caller still owns [thumbnail]. */
     fun show(
         thumbnail: Bitmap,
         onOpen: () -> Unit,
         onEdit: () -> Unit,
         onShare: () -> Unit,
         onDelete: () -> Boolean,
-    ) {
+    ): Boolean {
         hide()
-        val manager = windowManager ?: run {
-            thumbnail.recycle()
-            return
+        val manager = windowManager
+        if (manager == null) {
+            Log.e(TAG, "WindowManager is missing; cannot show the result bar")
+            return false
         }
-        @SuppressLint("InflateParams")
-        val preview = LayoutInflater.from(context).inflate(R.layout.view_shot_preview, null)
+        val preview = try {
+            @SuppressLint("InflateParams")
+            LayoutInflater.from(context).inflate(R.layout.view_shot_preview, null)
+        } catch (e: RuntimeException) {
+            Log.e(TAG, "Could not inflate the result bar", e)
+            return false
+        }
         preview.findViewById<ImageView>(R.id.shotThumbnail).apply {
             setImageBitmap(thumbnail)
             setOnClickListener {
@@ -71,17 +78,22 @@ internal class ShotPreview(private val context: Context) {
             }
             watchInteraction(this)
         }
-        val params = layoutParams()
+        val params = layoutParams(preview)
+        if (params.width < 1 || params.height < 1) {
+            Log.e(TAG, "Result bar measured as ${params.width}x${params.height}")
+            return false
+        }
         try {
             manager.addView(preview, params)
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Could not show screenshot actions", e)
-            thumbnail.recycle()
-            return
+            Log.e(TAG, "Could not add the result bar", e)
+            return false
         }
         view = preview
         bitmap = thumbnail
         scheduleDismiss()
+        Log.i(TAG, "Result bar shown ${params.width}x${params.height}")
+        return true
     }
 
     fun hide() {
@@ -123,11 +135,18 @@ internal class ShotPreview(private val context: Context) {
         }
     }
 
-    private fun layoutParams(): WindowManager.LayoutParams {
+    private fun layoutParams(preview: View): WindowManager.LayoutParams {
         val margin = context.resources.getDimensionPixelSize(R.dimen.preview_margin)
+        val metrics = context.resources.displayMetrics
+        val maxWidth = (metrics.widthPixels - margin * 2).coerceAtLeast(1)
+        val maxHeight = (metrics.heightPixels / 2).coerceAtLeast(1)
+        preview.measure(
+            View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST),
+        )
         return WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            preview.measuredWidth.coerceAtLeast(1),
+            preview.measuredHeight.coerceAtLeast(1),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or

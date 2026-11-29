@@ -33,11 +33,11 @@ internal class ScreenCapturer(
     private val listener: Listener,
 ) {
     fun interface Listener {
-        fun onCaptured(thumbnail: Bitmap?, savedUri: Uri?)
+        fun onCaptured(thumbnail: Bitmap?, savedUri: Uri?, failure: CaptureFailure)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val phase = AtomicInteger(PHASE_IDLE)
+    private val phase = AtomicInteger(CaptureFrames.DRAIN)
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
     private val timeout = Runnable { onTimeout() }
@@ -50,7 +50,8 @@ internal class ScreenCapturer(
         return try {
             val windowManager = context.getSystemService(WindowManager::class.java) ?: return false
             val size = captureSize(windowManager)
-            if (size.first < 1 || size.second < 1) return false
+            if (size.first < 2 || size.second < 2) return false
+            Log.i(TAG, "Opening capture display ${size.first}x${size.second}")
             val reader = ImageReader.newInstance(size.first, size.second, PixelFormat.RGBA_8888, MAX_IMAGES)
             imageReader = reader
             reader.setOnImageAvailableListener({ imageReader -> onImage(imageReader) }, background)
@@ -64,7 +65,7 @@ internal class ScreenCapturer(
                 null,
                 null,
             )
-            phase.set(PHASE_DRAIN)
+            phase.set(CaptureFrames.DRAIN)
             virtualDisplay != null
         } catch (e: RuntimeException) {
             Log.e(TAG, "Could not open the capture display", e)
@@ -73,27 +74,35 @@ internal class ScreenCapturer(
         }
     }
 
-    /** Call after overlays are hidden. The next fresh frame is saved. */
+    /** Call after overlays are hidden. The next available frame is saved. */
     fun captureNext() {
-        if (virtualDisplay == null) {
-            listener.onCaptured(null, null)
+        if (virtualDisplay == null || imageReader == null) {
+            Log.e(TAG, "Capture requested with no virtual display")
+            listener.onCaptured(null, null, CaptureFailure.NoDisplay)
             return
         }
-        phase.set(PHASE_SKIP)
+        phase.set(CaptureFrames.TAKE)
         mainHandler.removeCallbacks(timeout)
         mainHandler.postDelayed(timeout, TIMEOUT_MS)
+        // The listener only runs when a new buffer arrives. A frame may already
+        // be queued, so also pull one on the reader thread.
+        background.post {
+            val reader = imageReader ?: return@post
+            onImage(reader)
+        }
     }
 
     fun stop() {
-        phase.set(PHASE_IDLE)
+        phase.set(CaptureFrames.DRAIN)
         mainHandler.removeCallbacks(timeout)
         releaseSurfaces()
     }
 
     private fun onTimeout() {
-        val previous = phase.getAndSet(PHASE_DRAIN)
-        if (previous == PHASE_SKIP || previous == PHASE_TAKE) {
-            listener.onCaptured(null, null)
+        val previous = phase.getAndSet(CaptureFrames.DRAIN)
+        if (CaptureFrames.shouldSave(previous)) {
+            Log.e(TAG, "Timed out waiting for a capture frame")
+            listener.onCaptured(null, null, CaptureFailure.NoFrame)
         }
     }
 
@@ -104,12 +113,9 @@ internal class ScreenCapturer(
             Log.w(TAG, "Could not acquire capture frame", e)
             null
         } ?: return
-        val current = phase.get()
-        if (current == PHASE_SKIP && phase.compareAndSet(PHASE_SKIP, PHASE_TAKE)) {
-            image.close()
-            return
-        }
-        if (current != PHASE_TAKE || !phase.compareAndSet(PHASE_TAKE, PHASE_DRAIN)) {
+        if (!CaptureFrames.shouldSave(phase.get()) ||
+            !phase.compareAndSet(CaptureFrames.TAKE, CaptureFrames.DRAIN)
+        ) {
             image.close()
             return
         }
@@ -117,12 +123,20 @@ internal class ScreenCapturer(
         var full: Bitmap? = null
         var thumbnail: Bitmap? = null
         var uri: Uri? = null
+        var failure = CaptureFailure.None
         try {
             full = imageToBitmap(image)
             image.close()
             uri = ScreenshotStore.save(context, full)
-            if (uri != null) thumbnail = thumbnailOf(full)
+            if (uri == null) {
+                failure = CaptureFailure.NotSaved
+                Log.e(TAG, "Screenshot save returned no URI")
+            } else {
+                thumbnail = thumbnailOf(full)
+                Log.i(TAG, "Screenshot saved")
+            }
         } catch (e: RuntimeException) {
+            failure = CaptureFailure.Unreadable
             Log.e(TAG, "Could not encode screenshot", e)
             closeQuietly(image)
         } finally {
@@ -131,7 +145,8 @@ internal class ScreenCapturer(
         val deliveredThumb = if (uri != null) thumbnail else null
         if (deliveredThumb == null) thumbnail?.recycle()
         val deliveredUri = uri
-        mainHandler.post { listener.onCaptured(deliveredThumb, deliveredUri) }
+        val deliveredFailure = if (uri != null) CaptureFailure.None else failure
+        mainHandler.post { listener.onCaptured(deliveredThumb, deliveredUri, deliveredFailure) }
     }
 
     private fun releaseSurfaces() {
@@ -158,12 +173,12 @@ internal class ScreenCapturer(
     private fun captureSize(windowManager: WindowManager): Pair<Int, Int> {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bounds = windowManager.maximumWindowMetrics.bounds
-            bounds.width().coerceAtLeast(1) to bounds.height().coerceAtLeast(1)
+            CaptureFrames.evenSize(bounds.width()) to CaptureFrames.evenSize(bounds.height())
         } else {
             val metrics = android.util.DisplayMetrics()
             @Suppress("DEPRECATION")
             windowManager.defaultDisplay.getRealMetrics(metrics)
-            metrics.widthPixels.coerceAtLeast(1) to metrics.heightPixels.coerceAtLeast(1)
+            CaptureFrames.evenSize(metrics.widthPixels) to CaptureFrames.evenSize(metrics.heightPixels)
         }
     }
 
@@ -181,10 +196,6 @@ internal class ScreenCapturer(
         const val TIMEOUT_MS = 4_000L
         const val MAX_IMAGES = 3
         const val THUMB_MAX_PX = 360
-        const val PHASE_IDLE = 0
-        const val PHASE_DRAIN = 1
-        const val PHASE_SKIP = 2
-        const val PHASE_TAKE = 3
 
         fun imageToBitmap(image: Image): Bitmap {
             val plane = image.planes[0]

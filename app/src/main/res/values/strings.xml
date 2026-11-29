@@ -25,6 +25,12 @@
     <string name="bubble_content_description">Screenout bubble. Drag to move. Tap to take a screenshot. Long-press to open Screenout.</string>
     <string name="screenshot_saved">Screenshot saved to Pictures/Screenout</string>
     <string name="screenshot_failed">Couldn\'t take the screenshot</string>
+    <string name="screenshot_failed_reason">Couldn\'t take the screenshot. %1$s</string>
+    <string name="screenshot_reason_no_display">Screen sharing is not active.</string>
+    <string name="screenshot_reason_no_frame">No image arrived from the screen.</string>
+    <string name="screenshot_reason_unreadable">The image could not be read.</string>
+    <string name="screenshot_reason_save">The image could not be saved.</string>
+    <string name="screenshot_reason_preview">Saved. The preview could not be shown over other apps, so use the notification.</string>
     <string name="screenshot_sharing_stopped">Screen sharing stopped. Tap the bubble to allow it again.</string>
     <string name="notification_sharing_stopped">Sharing stopped. Tap the bubble to allow it again.</string>
     <string name="share_screenshot">Share</string>
