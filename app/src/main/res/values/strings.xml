@@ -29,7 +29,6 @@
     <string name="launcher_removed">Removed from the bubble</string>
     <string name="launcher_open_failed">Couldn\'t open that app</string>
     <string name="launcher_open_screenout">Screenout settings</string>
-    <string name="screenshot_saved">Screenshot saved to Pictures/Screenout</string>
     <string name="screenshot_failed">Couldn\'t take the screenshot</string>
     <string name="screenshot_failed_reason">Couldn\'t take the screenshot. %1$s</string>
     <string name="screenshot_reason_no_display">Screen sharing is not active.</string>
