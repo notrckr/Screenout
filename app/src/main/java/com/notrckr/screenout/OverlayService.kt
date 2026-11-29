@@ -312,7 +312,6 @@ class OverlayService : Service() {
             val previewShown = previewFailure == null
             if (ScreenshotResultNotice.idAfterCapture(previewShown) == null) {
                 ScreenshotResultNotice.clear(this)
-                Toast.makeText(applicationContext, R.string.screenshot_saved, Toast.LENGTH_SHORT).show()
             } else {
                 val detail = previewFailure ?: "Result bar was not shown"
                 Log.e(TAG, "Result overlay was not shown: $detail")
@@ -484,7 +483,6 @@ class OverlayService : Service() {
     }
 
     private fun notifySaved(uri: Uri, thumbnail: Bitmap, message: String) {
-        Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
         notifyResult(message, PreviewActivity.intent(this, uri), thumbnail, uri)
     }
 
