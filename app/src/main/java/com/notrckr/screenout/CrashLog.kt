@@ -16,11 +16,7 @@ internal object CrashLog {
         installed = true
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, error ->
-            try {
-                write(app, thread, error)
-            } catch (t: Throwable) {
-                Log.e(TAG, "Could not store the crash", t)
-            }
+            record(app, error)
             previous?.uncaughtException(thread, error)
         }
     }
@@ -29,6 +25,16 @@ internal object CrashLog {
         val writer = StringWriter()
         error.printStackTrace(PrintWriter(writer))
         return writer.toString().take(MAX_CHARS)
+    }
+
+    /** Stores a caught or uncaught failure so the main screen can show it. */
+    fun record(context: Context, error: Throwable) {
+        try {
+            val body = "thread: ${Thread.currentThread().name}\n${format(error)}"
+            file(context).writeText(body.take(MAX_CHARS))
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not store the crash", t)
+        }
     }
 
     fun read(context: Context): String? {
@@ -40,11 +46,6 @@ internal object CrashLog {
             Log.w(TAG, "Could not read the crash log", e)
             null
         }
-    }
-
-    private fun write(context: Context, thread: Thread, error: Throwable) {
-        val body = "thread: ${thread.name}\n${format(error)}"
-        file(context).writeText(body.take(MAX_CHARS))
     }
 
     private fun file(context: Context): File = File(context.applicationContext.filesDir, FILE)

@@ -215,7 +215,7 @@ class OverlayService : Service() {
 
     private fun ensureBubble() {
         val window = bubbleWindow ?: BubbleWindow(
-            context = this,
+            base = this,
             onTap = ::onBubbleTap,
             onLongPress = ::toggleAppLauncher,
             onDragStarted = { launcherPanel?.hide() },
@@ -407,13 +407,18 @@ class OverlayService : Service() {
     }
 
     private fun toggleAppLauncher() {
-        val panel = launcherPanel ?: return
-        if (panel.isShowing) {
-            panel.hide()
-            return
+        try {
+            val panel = launcherPanel ?: return
+            if (panel.isShowing) {
+                panel.hide()
+                return
+            }
+            val anchor = bubbleWindow?.anchor() ?: return
+            panel.show(anchor)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not toggle the launcher", t)
+            CrashLog.record(this, t)
         }
-        val anchor = bubbleWindow?.anchor() ?: return
-        panel.show(anchor)
     }
 
     private fun openLauncher() {

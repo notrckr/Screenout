@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -23,7 +22,7 @@ import android.widget.ImageView
 internal class ShotPreview(base: Context) {
     // A Service context does not carry the application theme. MaterialButton
     // refuses to inflate unless the context theme is Material / DayNight.
-    private val context: Context = ContextThemeWrapper(base, R.style.Theme_Screenout)
+    private val context: Context = OverlayTheme.wrap(base)
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var view: View? = null

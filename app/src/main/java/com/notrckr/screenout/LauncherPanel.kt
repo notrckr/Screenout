@@ -26,7 +26,8 @@ import android.widget.Toast
  * and the card is given an explicit measured size.
  * Call from the main thread.
  */
-internal class LauncherPanel(private val context: Context) {
+internal class LauncherPanel(base: Context) {
+    private val context: Context = OverlayTheme.wrap(base)
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
     private val store = LauncherStore.create(context)
     private var root: View? = null
@@ -53,8 +54,14 @@ internal class LauncherPanel(private val context: Context) {
             Log.e(TAG, "WindowManager is missing")
             return
         }
-        @SuppressLint("InflateParams")
-        val view = LayoutInflater.from(context).inflate(R.layout.view_launcher_panel, null)
+        val view = try {
+            @SuppressLint("InflateParams")
+            LayoutInflater.from(context).inflate(R.layout.view_launcher_panel, null)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Could not inflate the launcher", t)
+            CrashLog.record(context, t)
+            return
+        }
         view.findViewById<View>(R.id.launcherScrim).setOnClickListener { hide() }
         view.findViewById<View>(R.id.launcherCard).setOnClickListener { /* consume */ }
         view.findViewById<View>(R.id.launcherSettings).setOnClickListener {

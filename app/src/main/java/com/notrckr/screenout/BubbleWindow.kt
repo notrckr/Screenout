@@ -28,12 +28,13 @@ import kotlin.math.roundToInt
  * Call only from the main thread.
  */
 internal class BubbleWindow(
-    private val context: Context,
+    base: Context,
     private val onTap: () -> Unit,
     private val onLongPress: () -> Unit,
     private val onDragStarted: () -> Unit,
     private val onOverlayUnavailable: () -> Unit,
 ) {
+    private val context: Context = OverlayTheme.wrap(base)
     private val windowManager: WindowManager =
         context.getSystemService(WindowManager::class.java)
             ?: error("WindowManager is not available")
