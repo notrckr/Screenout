@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import java.io.IOException
 import android.os.Bundle
 import android.view.View
 import android.widget.Toast
@@ -123,19 +124,22 @@ class EditorActivity : AppCompatActivity() {
     }
 
     private fun load(uri: Uri): Bitmap? {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        var sample = 1
-        while (bounds.outWidth / sample > MAX_EDGE || bounds.outHeight / sample > MAX_EDGE) {
-            sample *= 2
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            val sample = BitmapSample.sampleSize(bounds.outWidth, bounds.outHeight, MAX_EDGE)
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        } catch (e: IOException) {
+            null
+        } catch (e: SecurityException) {
+            null
         }
-        val options = BitmapFactory.Options().apply { inSampleSize = sample }
-        return contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
     }
 
     companion object {
-        private const val MAX_EDGE = 2048
+        private const val MAX_EDGE = 8192
 
         fun intent(context: android.content.Context, uri: Uri): Intent {
             return Intent(context, EditorActivity::class.java).apply {

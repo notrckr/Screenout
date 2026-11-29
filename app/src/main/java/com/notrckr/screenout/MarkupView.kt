@@ -122,30 +122,32 @@ internal class MarkupView(context: Context, attrs: AttributeSet?) : View(context
     }
 
     private fun onDrawTouch(event: MotionEvent) {
-        val point = toBitmap(event.x, event.y) ?: return
+        val point = toBitmap(event.x, event.y)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                if (point == null) return
                 activeStroke = Stroke(inkColor, inkWidthPx / viewScale(), mutableListOf(point))
                 invalidate()
             }
             MotionEvent.ACTION_MOVE -> {
-                activeStroke?.points?.add(point)
+                if (point != null) activeStroke?.points?.add(point)
                 invalidate()
             }
-            MotionEvent.ACTION_UP -> {
-                val stroke = activeStroke
-                activeStroke = null
-                if (stroke != null && stroke.points.size > 1) {
-                    strokes.add(stroke)
-                    history.addLast(Action.StrokeAdded(stroke))
-                }
-                invalidate()
-            }
-            MotionEvent.ACTION_CANCEL -> {
-                activeStroke = null
-                invalidate()
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (point != null) activeStroke?.points?.add(point)
+                commitActiveStroke()
             }
         }
+    }
+
+    private fun commitActiveStroke() {
+        val stroke = activeStroke
+        activeStroke = null
+        if (stroke != null && stroke.points.isNotEmpty()) {
+            strokes.add(stroke)
+            history.addLast(Action.StrokeAdded(stroke))
+        }
+        invalidate()
     }
 
     private fun onCropTouch(event: MotionEvent, image: Bitmap) {
