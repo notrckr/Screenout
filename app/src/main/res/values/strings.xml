@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Screenout</string>
+    <string name="screen_title">Screenout</string>
+    <string name="disclosure">Show a bubble over other apps. Drag it anywhere. When you let go, it snaps to the nearer side of the screen. Tap it to come back here. A notification stays up while the bubble is on. On Android 13 and later, Screenout asks for notification permission so that notice can be shown.</string>
+    <string name="oem_note">Some phones, including Xiaomi, Oppo, and Vivo, also need a separate pop-up window or battery setting. Without it, the system can remove the bubble.</string>
+    <string name="show_bubble">Show bubble</string>
+    <string name="hide_bubble">Hide bubble</string>
+    <string name="allow_overlay">Allow drawing over other apps</string>
+    <string name="status_running">The bubble is on.</string>
+    <string name="status_running_notifications_off">The bubble is on. Notification permission is off, so the ongoing notice may be hidden.</string>
+    <string name="status_stopped">The bubble is off.</string>
+    <string name="status_permission">Android needs permission to draw over other apps. You will be taken to Settings.</string>
+    <string name="status_start_failed">The bubble did not start. Allow drawing over other apps, then try again.</string>
+    <string name="settings_unavailable">This device did not open overlay settings. Allow Screenout to display over other apps from system settings.</string>
+    <string name="overlay_channel_name">Bubble</string>
+    <string name="overlay_channel_description">Shown while the Screenout bubble is on screen.</string>
+    <string name="notification_title">Bubble is on</string>
+    <string name="notification_text">Drag the bubble to either edge. Tap it to open Screenout.</string>
+    <string name="notification_stop">Hide bubble</string>
+    <string name="bubble_content_description">Screenout bubble. Drag to move. Tap to open Screenout.</string>
+</resources>
