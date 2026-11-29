@@ -3,11 +3,10 @@ package com.notrckr.screenout
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.PixelFormat
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -21,7 +20,10 @@ import android.widget.ImageView
  * The timer pauses while a finger is down.
  * Call from the main thread.
  */
-internal class ShotPreview(private val context: Context) {
+internal class ShotPreview(base: Context) {
+    // A Service context does not carry the application theme. MaterialButton
+    // refuses to inflate unless the context theme is Material / DayNight.
+    private val context: Context = ContextThemeWrapper(base, R.style.Theme_Screenout)
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var view: View? = null
@@ -29,26 +31,35 @@ internal class ShotPreview(private val context: Context) {
     private var touching = false
     private val dismiss = Runnable { hide() }
 
-    /** @return false when the overlay could not be added. The caller still owns [thumbnail]. */
+    /**
+     * @return null when the bar is showing. Otherwise a short reason.
+     * The caller still owns [thumbnail] when this returns non-null.
+     */
     fun show(
         thumbnail: Bitmap,
         onOpen: () -> Unit,
         onEdit: () -> Unit,
         onShare: () -> Unit,
         onDelete: () -> Boolean,
-    ): Boolean {
+    ): String? {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            val reason = "Called off the main looper (${Thread.currentThread().name})"
+            Log.e(TAG, reason)
+            return reason
+        }
         hide()
         val manager = windowManager
         if (manager == null) {
-            Log.e(TAG, "WindowManager is missing; cannot show the result bar")
-            return false
+            val reason = "WindowManager is missing"
+            Log.e(TAG, reason)
+            return reason
         }
         val preview = try {
             @SuppressLint("InflateParams")
             LayoutInflater.from(context).inflate(R.layout.view_shot_preview, null)
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
             Log.e(TAG, "Could not inflate the result bar", e)
-            return false
+            return OverlayFailure.describe(e)
         }
         preview.findViewById<ImageView>(R.id.shotThumbnail).apply {
             setImageBitmap(thumbnail)
@@ -80,20 +91,21 @@ internal class ShotPreview(private val context: Context) {
         }
         val params = layoutParams(preview)
         if (params.width < 1 || params.height < 1) {
-            Log.e(TAG, "Result bar measured as ${params.width}x${params.height}")
-            return false
+            val reason = "Measured ${params.width}x${params.height}"
+            Log.e(TAG, "Result bar $reason")
+            return reason
         }
         try {
             manager.addView(preview, params)
-        } catch (e: RuntimeException) {
+        } catch (e: Exception) {
             Log.e(TAG, "Could not add the result bar", e)
-            return false
+            return OverlayFailure.describe(e)
         }
         view = preview
         bitmap = thumbnail
         scheduleDismiss()
         Log.i(TAG, "Result bar shown ${params.width}x${params.height}")
-        return true
+        return null
     }
 
     fun hide() {
@@ -144,22 +156,12 @@ internal class ShotPreview(private val context: Context) {
             View.MeasureSpec.makeMeasureSpec(maxWidth, View.MeasureSpec.AT_MOST),
             View.MeasureSpec.makeMeasureSpec(maxHeight, View.MeasureSpec.AT_MOST),
         )
-        return WindowManager.LayoutParams(
-            preview.measuredWidth.coerceAtLeast(1),
-            preview.measuredHeight.coerceAtLeast(1),
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            y = margin
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+        return OverlayWindow.layoutParams(
+            width = preview.measuredWidth,
+            height = preview.measuredHeight,
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            y = margin,
+        )
     }
 
     private companion object {

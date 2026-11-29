@@ -286,6 +286,10 @@ class OverlayService : Service() {
     }
 
     private fun onCaptureFinished(thumbnail: Bitmap?, uri: Uri?, failure: CaptureFailure) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            mainHandler.post { onCaptureFinished(thumbnail, uri, failure) }
+            return
+        }
         captureInFlight = false
         if (shuttingDown) {
             thumbnail?.recycle()
@@ -293,18 +297,27 @@ class OverlayService : Service() {
         }
         restoreBubble()
         if (uri != null && thumbnail != null) {
-            val shown = shotPreview?.show(
-                thumbnail = thumbnail,
-                onOpen = { openPreview(uri) },
-                onEdit = { openEditor(uri) },
-                onShare = { shareScreenshot(uri) },
-                onDelete = { deleteScreenshot(uri) },
-            ) == true
-            if (shown) {
+            val preview = shotPreview
+            val previewFailure = if (preview == null) {
+                "Result bar was not created"
+            } else {
+                preview.show(
+                    thumbnail = thumbnail,
+                    onOpen = { openPreview(uri) },
+                    onEdit = { openEditor(uri) },
+                    onShare = { shareScreenshot(uri) },
+                    onDelete = { deleteScreenshot(uri) },
+                )
+            }
+            if (previewFailure == null) {
                 notifySaved(uri, thumbnail, getString(R.string.screenshot_saved))
             } else {
-                Log.e(TAG, "Result overlay was not shown; using the notification")
-                notifySaved(uri, thumbnail, getString(R.string.screenshot_reason_preview))
+                Log.e(TAG, "Result overlay was not shown: $previewFailure")
+                notifySaved(
+                    uri,
+                    thumbnail,
+                    getString(R.string.screenshot_reason_preview, previewFailure),
+                )
                 thumbnail.recycle()
             }
         } else {
