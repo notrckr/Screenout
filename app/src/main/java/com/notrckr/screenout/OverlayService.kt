@@ -287,7 +287,13 @@ class OverlayService : Service() {
         }
         restoreBubble()
         if (uri != null && thumbnail != null) {
-            shotPreview?.show(thumbnail) { openPreview(uri) }
+            shotPreview?.show(
+                thumbnail = thumbnail,
+                onOpen = { openPreview(uri) },
+                onEdit = { openEditor(uri) },
+                onShare = { shareScreenshot(uri) },
+                onDelete = { deleteScreenshot(uri) },
+            )
             feedbackSaved(uri)
         } else {
             thumbnail?.recycle()
@@ -312,6 +318,37 @@ class OverlayService : Service() {
         } catch (e: RuntimeException) {
             Log.w(TAG, "Could not open the screenshot", e)
         }
+    }
+
+    private fun openEditor(uri: Uri) {
+        try {
+            startActivity(EditorActivity.intent(this, uri))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not open the editor", e)
+        }
+    }
+
+    private fun shareScreenshot(uri: Uri) {
+        val send = ScreenshotIntents.share(this, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val chooser = Intent.createChooser(send, getString(R.string.share_screenshot)).addFlags(
+            Intent.FLAG_ACTIVITY_NEW_TASK,
+        )
+        try {
+            startActivity(chooser)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not share the screenshot", e)
+            feedback(R.string.screenshot_share_failed)
+        }
+    }
+
+    private fun deleteScreenshot(uri: Uri): Boolean {
+        val removed = ScreenshotStore.delete(this, uri)
+        Toast.makeText(
+            applicationContext,
+            if (removed) R.string.screenshot_deleted else R.string.screenshot_delete_failed,
+            Toast.LENGTH_SHORT,
+        ).show()
+        return removed
     }
 
     private fun restoreBubble() {

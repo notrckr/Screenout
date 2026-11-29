@@ -30,6 +30,9 @@ class PreviewActivity : AppCompatActivity() {
             return
         }
         binding.preview.setImageBitmap(bitmap)
+        binding.editButton.setOnClickListener {
+            startActivity(EditorActivity.intent(this, uri))
+        }
         binding.shareButton.setOnClickListener { share(uri) }
         binding.deleteButton.setOnClickListener { delete(uri) }
     }
@@ -51,12 +54,7 @@ class PreviewActivity : AppCompatActivity() {
     }
 
     private fun share(uri: Uri) {
-        val send = Intent(Intent.ACTION_SEND).apply {
-            type = "image/png"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            clipData = android.content.ClipData.newUri(contentResolver, "screenshot", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+        val send = ScreenshotIntents.share(this, uri)
         startActivity(Intent.createChooser(send, getString(R.string.share_screenshot)))
     }
 

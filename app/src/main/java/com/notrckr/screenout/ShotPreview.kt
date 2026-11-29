@@ -10,22 +10,32 @@ import android.os.Looper
 import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.ImageView
 
 /**
- * Small screenshot thumbnail drawn over other apps. It is removed before the
- * next capture so it is not part of that screenshot.
+ * Compact thumbnail and Edit / Share / Delete actions drawn over other apps.
+ * Hidden before the next capture so it is not part of that screenshot.
+ * The timer pauses while a finger is down.
  * Call from the main thread.
  */
 internal class ShotPreview(private val context: Context) {
     private val windowManager: WindowManager? = context.getSystemService(WindowManager::class.java)
     private val mainHandler = Handler(Looper.getMainLooper())
-    private var view: android.view.View? = null
+    private var view: View? = null
     private var bitmap: Bitmap? = null
+    private var touching = false
     private val dismiss = Runnable { hide() }
 
-    fun show(thumbnail: Bitmap, onTap: () -> Unit) {
+    fun show(
+        thumbnail: Bitmap,
+        onOpen: () -> Unit,
+        onEdit: () -> Unit,
+        onShare: () -> Unit,
+        onDelete: () -> Boolean,
+    ) {
         hide()
         val manager = windowManager ?: run {
             thumbnail.recycle()
@@ -33,53 +43,91 @@ internal class ShotPreview(private val context: Context) {
         }
         @SuppressLint("InflateParams")
         val preview = LayoutInflater.from(context).inflate(R.layout.view_shot_preview, null)
-        preview.findViewById<ImageView>(R.id.shotThumbnail).setImageBitmap(thumbnail)
-        preview.setOnClickListener {
-            hide()
-            onTap()
+        preview.findViewById<ImageView>(R.id.shotThumbnail).apply {
+            setImageBitmap(thumbnail)
+            setOnClickListener {
+                hide()
+                onOpen()
+            }
+            watchInteraction(this)
         }
-        val params = layoutParams(thumbnail)
+        preview.findViewById<View>(R.id.editButton).apply {
+            setOnClickListener {
+                hide()
+                onEdit()
+            }
+            watchInteraction(this)
+        }
+        preview.findViewById<View>(R.id.shareButton).apply {
+            setOnClickListener {
+                hide()
+                onShare()
+            }
+            watchInteraction(this)
+        }
+        preview.findViewById<View>(R.id.deleteButton).apply {
+            setOnClickListener {
+                if (onDelete()) hide() else scheduleDismiss()
+            }
+            watchInteraction(this)
+        }
+        val params = layoutParams()
         try {
             manager.addView(preview, params)
         } catch (e: RuntimeException) {
-            Log.w(TAG, "Could not show screenshot preview", e)
+            Log.w(TAG, "Could not show screenshot actions", e)
             thumbnail.recycle()
             return
         }
         view = preview
         bitmap = thumbnail
-        mainHandler.postDelayed(dismiss, DISMISS_MS)
+        scheduleDismiss()
     }
 
     fun hide() {
         mainHandler.removeCallbacks(dismiss)
+        touching = false
         val preview = view
         view = null
         if (preview != null) {
-            preview.setOnClickListener(null)
             try {
                 windowManager?.removeView(preview)
             } catch (e: IllegalArgumentException) {
-                Log.w(TAG, "Screenshot preview was already detached", e)
+                Log.w(TAG, "Screenshot actions were already detached", e)
             }
         }
         bitmap?.recycle()
         bitmap = null
     }
 
-    private fun layoutParams(thumbnail: Bitmap): WindowManager.LayoutParams {
-        val maxWidth = context.resources.getDimensionPixelSize(R.dimen.preview_max_width)
-        val maxHeight = context.resources.getDimensionPixelSize(R.dimen.preview_max_height)
-        val scale = minOf(
-            maxWidth / thumbnail.width.toFloat(),
-            maxHeight / thumbnail.height.toFloat(),
-        ).coerceAtMost(1f)
-        val width = (thumbnail.width * scale).toInt().coerceAtLeast(1)
-        val height = (thumbnail.height * scale).toInt().coerceAtLeast(1)
+    private fun watchInteraction(target: View) {
+        target.setOnTouchListener { _, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    touching = true
+                    mainHandler.removeCallbacks(dismiss)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    touching = false
+                    scheduleDismiss()
+                }
+            }
+            false
+        }
+    }
+
+    private fun scheduleDismiss() {
+        mainHandler.removeCallbacks(dismiss)
+        if (!touching && view != null) {
+            mainHandler.postDelayed(dismiss, DISMISS_MS)
+        }
+    }
+
+    private fun layoutParams(): WindowManager.LayoutParams {
         val margin = context.resources.getDimensionPixelSize(R.dimen.preview_margin)
         return WindowManager.LayoutParams(
-            width,
-            height,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
@@ -97,6 +145,6 @@ internal class ShotPreview(private val context: Context) {
 
     private companion object {
         const val TAG = "ShotPreview"
-        const val DISMISS_MS = 3_500L
+        const val DISMISS_MS = 5_500L
     }
 }
