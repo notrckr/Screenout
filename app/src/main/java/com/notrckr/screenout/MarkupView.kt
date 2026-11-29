@@ -171,7 +171,7 @@ internal class MarkupView(context: Context, attrs: AttributeSet?) : View(context
                 crop = if (drag.handle == CropHandle.Move) {
                     CropMath.move(drag.start, dx, dy)
                 } else {
-                    resize(drag.start, drag.handle, dx, dy)
+                    CropMath.resize(drag.start, drag.handle, dx, dy)
                 }
                 invalidate()
             }
@@ -183,26 +183,6 @@ internal class MarkupView(context: Context, attrs: AttributeSet?) : View(context
                 }
             }
         }
-    }
-
-    private fun resize(start: NormRect, handle: CropHandle, dx: Float, dy: Float): NormRect {
-        var left = start.left
-        var top = start.top
-        var right = start.right
-        var bottom = start.bottom
-        if (handle == CropHandle.Left || handle == CropHandle.TopLeft || handle == CropHandle.BottomLeft) {
-            left += dx
-        }
-        if (handle == CropHandle.Right || handle == CropHandle.TopRight || handle == CropHandle.BottomRight) {
-            right += dx
-        }
-        if (handle == CropHandle.Top || handle == CropHandle.TopLeft || handle == CropHandle.TopRight) {
-            top += dy
-        }
-        if (handle == CropHandle.Bottom || handle == CropHandle.BottomLeft || handle == CropHandle.BottomRight) {
-            bottom += dy
-        }
-        return CropMath.clamp(NormRect(left, top, right, bottom))
     }
 
     private fun drawCrop(canvas: Canvas) {

@@ -40,6 +40,30 @@ internal object CropMath {
         return NormRect(left, top, right, bottom)
     }
 
+    /**
+     * Moves only the edges for [handle]. The opposite edge stays put, and the
+     * dragged edge stops at [MIN_SPAN] rather than pushing the box along.
+     */
+    fun resize(start: NormRect, handle: CropHandle, dx: Float, dy: Float): NormRect {
+        var left = start.left
+        var top = start.top
+        var right = start.right
+        var bottom = start.bottom
+        if (handle == CropHandle.Left || handle == CropHandle.TopLeft || handle == CropHandle.BottomLeft) {
+            left = (start.left + dx).coerceIn(0f, (start.right - MIN_SPAN).coerceAtLeast(0f))
+        }
+        if (handle == CropHandle.Right || handle == CropHandle.TopRight || handle == CropHandle.BottomRight) {
+            right = (start.right + dx).coerceIn((start.left + MIN_SPAN).coerceAtMost(1f), 1f)
+        }
+        if (handle == CropHandle.Top || handle == CropHandle.TopLeft || handle == CropHandle.TopRight) {
+            top = (start.top + dy).coerceIn(0f, (start.bottom - MIN_SPAN).coerceAtLeast(0f))
+        }
+        if (handle == CropHandle.Bottom || handle == CropHandle.BottomLeft || handle == CropHandle.BottomRight) {
+            bottom = (start.bottom + dy).coerceIn((start.top + MIN_SPAN).coerceAtMost(1f), 1f)
+        }
+        return NormRect(left, top, right, bottom)
+    }
+
     fun move(rect: NormRect, dx: Float, dy: Float): NormRect {
         val width = rect.width
         val height = rect.height

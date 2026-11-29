@@ -37,6 +37,26 @@ class CropMathTest {
     }
 
     @Test
+    fun draggingLeftEdgePastTheRightEdgeKeepsTheRightEdge() {
+        val start = NormRect(0.2f, 0.2f, 0.6f, 0.7f)
+        val resized = CropMath.resize(start, CropHandle.Left, dx = 1f, dy = 0f)
+        assertEquals(start.right, resized.right, 0.001f)
+        assertEquals(start.top, resized.top, 0.001f)
+        assertEquals(start.bottom, resized.bottom, 0.001f)
+        assertEquals(start.right - CropMath.MIN_SPAN, resized.left, 0.001f)
+    }
+
+    @Test
+    fun draggingTopEdgePastTheBottomKeepsTheBottomEdge() {
+        val start = NormRect(0.2f, 0.2f, 0.6f, 0.7f)
+        val resized = CropMath.resize(start, CropHandle.Top, dx = 0f, dy = 1f)
+        assertEquals(start.bottom, resized.bottom, 0.001f)
+        assertEquals(start.left, resized.left, 0.001f)
+        assertEquals(start.right, resized.right, 0.001f)
+        assertEquals(start.bottom - CropMath.MIN_SPAN, resized.top, 0.001f)
+    }
+
+    @Test
     fun clampEnforcesAMinimumSpan() {
         val crop = CropMath.clamp(NormRect(0.5f, 0.5f, 0.51f, 0.51f))
         assertEquals(CropMath.MIN_SPAN, crop.width, 0.001f)
