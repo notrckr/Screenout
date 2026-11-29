@@ -19,5 +19,13 @@ class ScreenshotNamesTest {
         assertEquals("Screenout_19700101_000000_000.png", name)
         assertFalse(name.contains(" "))
         assertTrue(name.endsWith(".png"))
+        assertTrue(ScreenshotNames.isSafeFileName(name))
+    }
+
+    @Test
+    fun rejectsUnsafeFileNames() {
+        assertFalse(ScreenshotNames.isSafeFileName("../Screenout_1.png"))
+        assertFalse(ScreenshotNames.isSafeFileName("notes.png"))
+        assertFalse(ScreenshotNames.isSafeFileName("Screenout_1.png/evil"))
     }
 }

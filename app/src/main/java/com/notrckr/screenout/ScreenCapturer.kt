@@ -8,20 +8,24 @@ import android.hardware.display.VirtualDisplay
 import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.WindowManager
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.min
+import kotlin.math.roundToInt
 
 /**
- * Takes one screenshot from an existing [MediaProjection] and writes a PNG.
+ * One VirtualDisplay for the whole MediaProjection session.
  *
- * The projection callback must already be registered. A virtual display is
- * created only for this shot and released immediately afterward, so the screen
- * is not mirrored between taps.
- * Call [capture] from the main thread. [Listener] is invoked on the main thread.
+ * Android 14+ allows a single createVirtualDisplay per consent token. Releasing
+ * that display ends screen sharing, so this display stays up until [stop].
+ * Frames are discarded until [captureNext] arms the next image.
+ * Call [start], [captureNext], and [stop] from the main thread.
+ * [Listener] is invoked on the main thread.
  */
 internal class ScreenCapturer(
     private val context: Context,
@@ -29,33 +33,27 @@ internal class ScreenCapturer(
     private val listener: Listener,
 ) {
     fun interface Listener {
-        fun onCaptured(success: Boolean)
+        fun onCaptured(thumbnail: Bitmap?, savedUri: Uri?)
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val finished = AtomicBoolean(true)
+    private val phase = AtomicInteger(PHASE_IDLE)
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
-    private val timeout = Runnable { tryFinish(success = false) }
+    private val timeout = Runnable { onTimeout() }
 
-    fun capture(projection: MediaProjection) {
-        if (!finished.compareAndSet(true, false)) return
-        try {
-            val windowManager = context.getSystemService(WindowManager::class.java)
-            if (windowManager == null) {
-                tryFinish(success = false)
-                return
-            }
+    val isActive: Boolean
+        get() = virtualDisplay != null
+
+    fun start(projection: MediaProjection): Boolean {
+        if (virtualDisplay != null) return true
+        return try {
+            val windowManager = context.getSystemService(WindowManager::class.java) ?: return false
             val size = captureSize(windowManager)
-            if (size.first < 1 || size.second < 1) {
-                tryFinish(success = false)
-                return
-            }
-            val reader = ImageReader.newInstance(size.first, size.second, PixelFormat.RGBA_8888, 2)
+            if (size.first < 1 || size.second < 1) return false
+            val reader = ImageReader.newInstance(size.first, size.second, PixelFormat.RGBA_8888, MAX_IMAGES)
             imageReader = reader
-            reader.setOnImageAvailableListener({ imageReader ->
-                onImage(imageReader)
-            }, background)
+            reader.setOnImageAvailableListener({ imageReader -> onImage(imageReader) }, background)
             virtualDisplay = projection.createVirtualDisplay(
                 DISPLAY_NAME,
                 size.first,
@@ -66,17 +64,37 @@ internal class ScreenCapturer(
                 null,
                 null,
             )
-            mainHandler.postDelayed(timeout, TIMEOUT_MS)
+            phase.set(PHASE_DRAIN)
+            virtualDisplay != null
         } catch (e: RuntimeException) {
-            Log.e(TAG, "Could not start screen capture", e)
-            tryFinish(success = false)
+            Log.e(TAG, "Could not open the capture display", e)
+            releaseSurfaces()
+            false
         }
     }
 
-    fun cancel() {
-        if (!finished.compareAndSet(false, true)) return
+    /** Call after overlays are hidden. The next fresh frame is saved. */
+    fun captureNext() {
+        if (virtualDisplay == null) {
+            listener.onCaptured(null, null)
+            return
+        }
+        phase.set(PHASE_SKIP)
+        mainHandler.removeCallbacks(timeout)
+        mainHandler.postDelayed(timeout, TIMEOUT_MS)
+    }
+
+    fun stop() {
+        phase.set(PHASE_IDLE)
         mainHandler.removeCallbacks(timeout)
         releaseSurfaces()
+    }
+
+    private fun onTimeout() {
+        val previous = phase.getAndSet(PHASE_DRAIN)
+        if (previous == PHASE_SKIP || previous == PHASE_TAKE) {
+            listener.onCaptured(null, null)
+        }
     }
 
     private fun onImage(reader: ImageReader) {
@@ -86,35 +104,34 @@ internal class ScreenCapturer(
             Log.w(TAG, "Could not acquire capture frame", e)
             null
         } ?: return
-        if (!finished.compareAndSet(false, true)) {
+        val current = phase.get()
+        if (current == PHASE_SKIP && phase.compareAndSet(PHASE_SKIP, PHASE_TAKE)) {
             image.close()
             return
         }
-        var bitmap: Bitmap? = null
-        val success = try {
-            bitmap = imageToBitmap(image)
+        if (current != PHASE_TAKE || !phase.compareAndSet(PHASE_TAKE, PHASE_DRAIN)) {
             image.close()
-            ScreenshotStore.save(context, bitmap)
+            return
+        }
+        mainHandler.removeCallbacks(timeout)
+        var full: Bitmap? = null
+        var thumbnail: Bitmap? = null
+        var uri: Uri? = null
+        try {
+            full = imageToBitmap(image)
+            image.close()
+            uri = ScreenshotStore.save(context, full)
+            if (uri != null) thumbnail = thumbnailOf(full)
         } catch (e: RuntimeException) {
             Log.e(TAG, "Could not encode screenshot", e)
             closeQuietly(image)
-            false
         } finally {
-            bitmap?.recycle()
+            if (full != null && full !== thumbnail) full.recycle()
         }
-        val captured = success
-        mainHandler.post {
-            mainHandler.removeCallbacks(timeout)
-            releaseSurfaces()
-            listener.onCaptured(captured)
-        }
-    }
-
-    private fun tryFinish(success: Boolean) {
-        if (!finished.compareAndSet(false, true)) return
-        mainHandler.removeCallbacks(timeout)
-        releaseSurfaces()
-        mainHandler.post { listener.onCaptured(success) }
+        val deliveredThumb = if (uri != null) thumbnail else null
+        if (deliveredThumb == null) thumbnail?.recycle()
+        val deliveredUri = uri
+        mainHandler.post { listener.onCaptured(deliveredThumb, deliveredUri) }
     }
 
     private fun releaseSurfaces() {
@@ -162,13 +179,17 @@ internal class ScreenCapturer(
         const val TAG = "ScreenCapturer"
         const val DISPLAY_NAME = "Screenout"
         const val TIMEOUT_MS = 4_000L
+        const val MAX_IMAGES = 3
+        const val THUMB_MAX_PX = 360
+        const val PHASE_IDLE = 0
+        const val PHASE_DRAIN = 1
+        const val PHASE_SKIP = 2
+        const val PHASE_TAKE = 3
 
         fun imageToBitmap(image: Image): Bitmap {
             val plane = image.planes[0]
             val pixelStride = plane.pixelStride
-            if (pixelStride != 4) {
-                error("Unexpected pixel stride $pixelStride")
-            }
+            if (pixelStride != 4) error("Unexpected pixel stride $pixelStride")
             val buffer = plane.buffer
             val width = image.width
             val height = image.height
@@ -179,6 +200,17 @@ internal class ScreenCapturer(
             bitmap.copyPixelsFromBuffer(buffer)
             if (paddedWidth == width) return bitmap
             return Bitmap.createBitmap(bitmap, 0, 0, width, height).also { bitmap.recycle() }
+        }
+
+        fun thumbnailOf(source: Bitmap): Bitmap {
+            val scale = min(
+                1f,
+                min(THUMB_MAX_PX / source.width.toFloat(), THUMB_MAX_PX / source.height.toFloat()),
+            )
+            if (scale >= 1f) return source
+            val width = (source.width * scale).roundToInt().coerceAtLeast(1)
+            val height = (source.height * scale).roundToInt().coerceAtLeast(1)
+            return Bitmap.createScaledBitmap(source, width, height, true)
         }
     }
 }

@@ -25,6 +25,12 @@
     <string name="bubble_content_description">Screenout bubble. Drag to move. Tap to take a screenshot. Long-press to open Screenout.</string>
     <string name="screenshot_saved">Screenshot saved to Pictures/Screenout</string>
     <string name="screenshot_failed">Couldn\'t take the screenshot</string>
-    <string name="screenshot_sharing_stopped">Screen sharing stopped</string>
+    <string name="screenshot_sharing_stopped">Screen sharing stopped. Tap the bubble to allow it again.</string>
+    <string name="notification_sharing_stopped">Sharing stopped. Tap the bubble to allow it again.</string>
+    <string name="share_screenshot">Share</string>
+    <string name="delete_screenshot">Delete</string>
+    <string name="screenshot_deleted">Screenshot deleted</string>
+    <string name="screenshot_delete_failed">Couldn\'t delete the screenshot</string>
+    <string name="preview_content_description">Screenshot preview</string>
     <string name="open_app_failed">Couldn\'t open Screenout. Use the notification instead.</string>
 </resources>

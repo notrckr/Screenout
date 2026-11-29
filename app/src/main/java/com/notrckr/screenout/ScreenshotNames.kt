@@ -11,8 +11,12 @@ internal object ScreenshotNames {
 
     private val formatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS")
 
+    private val safeFileName = Regex("Screenout_[0-9_]+\\.png")
+
     fun displayName(epochMillis: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val stamp = formatter.withZone(zone).format(Instant.ofEpochMilli(epochMillis))
         return "Screenout_$stamp.png"
     }
+
+    fun isSafeFileName(name: String): Boolean = safeFileName.matches(name)
 }

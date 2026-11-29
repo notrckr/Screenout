@@ -11,8 +11,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -58,17 +60,10 @@ class OverlayService : Service() {
     private var callbacksRegistered: Boolean = false
     private var shuttingDown: Boolean = false
     private var captureInFlight: Boolean = false
-
-    private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() {
-            mainHandler.post {
-                if (shuttingDown) return@post
-                mediaProjection = null
-                feedback(R.string.screenshot_sharing_stopped)
-                shutdown(latestStartId)
-            }
-        }
-    }
+    private var sessionId: Int = 0
+    private var projectionCallback: MediaProjection.Callback? = null
+    private var shotPreview: ShotPreview? = null
+    private var sharingActive: Boolean = false
 
     private val configCallbacks = object : ComponentCallbacks {
         override fun onConfigurationChanged(newConfig: Configuration) {
@@ -82,13 +77,13 @@ class OverlayService : Service() {
         if (shuttingDown || !captureInFlight) return@Runnable
         val projection = mediaProjection
         val capture = capturer
-        if (projection == null || capture == null) {
+        if (projection == null || capture == null || !capture.isActive) {
             captureInFlight = false
             restoreBubble()
-            feedback(R.string.screenshot_failed)
+            requestConsent()
             return@Runnable
         }
-        capture.capture(projection)
+        capture.captureNext()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -99,10 +94,11 @@ class OverlayService : Service() {
         val thread = HandlerThread("screenout-capture")
         thread.start()
         captureThread = thread
+        shotPreview = ShotPreview(this)
         capturer = ScreenCapturer(
             context = this,
             background = Handler(thread.looper),
-            listener = { success -> onCaptureFinished(success) },
+            listener = { thumbnail, uri -> onCaptureFinished(thumbnail, uri) },
         )
         registerComponentCallbacks(configCallbacks)
         callbacksRegistered = true
@@ -118,6 +114,10 @@ class OverlayService : Service() {
         if (mediaProjection != null) {
             return START_NOT_STICKY
         }
+        // stopSelf(startId) keeps this instance when a newer start arrives first.
+        // Clear the previous stop so taps and capture work on the new consent.
+        shuttingDown = false
+        captureInFlight = false
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
             ?: Activity.RESULT_CANCELED
         val resultData = intent?.let { projectionData(it) }
@@ -127,6 +127,7 @@ class OverlayService : Service() {
             shutdown(startId)
             return START_NOT_STICKY
         }
+        sharingActive = true
         try {
             startInForeground()
         } catch (e: RuntimeException) {
@@ -154,8 +155,15 @@ class OverlayService : Service() {
             shutdown(startId)
             return START_NOT_STICKY
         }
-        projection.registerCallback(projectionCallback, mainHandler)
-        mediaProjection = projection
+        if (!acceptProjection(projection)) {
+            noteError(BubbleStartError.Projection)
+            if (bubbleWindow == null) {
+                shutdown(startId)
+            } else {
+                feedback(R.string.screenshot_failed)
+            }
+            return START_NOT_STICKY
+        }
         try {
             ensureBubble()
         } catch (e: SecurityException) {
@@ -182,7 +190,9 @@ class OverlayService : Service() {
     override fun onDestroy() {
         shuttingDown = true
         mainHandler.removeCallbacks(settleAndCapture)
-        capturer?.cancel()
+        shotPreview?.hide()
+        shotPreview = null
+        capturer?.stop()
         capturer = null
         releaseProjection()
         if (callbacksRegistered) {
@@ -207,15 +217,57 @@ class OverlayService : Service() {
             onOverlayUnavailable = ::onOverlayUnavailable,
         ).also { bubbleWindow = it }
         window.show()
+        window.setAttached(true)
+    }
+
+    private fun bindProjection(projection: MediaProjection) {
+        val session = ++sessionId
+        val callback = object : MediaProjection.Callback() {
+            override fun onStop() {
+                mainHandler.post {
+                    if (session != sessionId || shuttingDown) return@post
+                    onSharingStopped()
+                }
+            }
+        }
+        projection.registerCallback(callback, mainHandler)
+        projectionCallback = callback
+        mediaProjection = projection
+    }
+
+    private fun acceptProjection(projection: MediaProjection): Boolean {
+        bindProjection(projection)
+        val started = capturer?.start(projection) == true
+        sharingActive = started
+        if (!started) {
+            releaseProjection()
+            sharingActive = false
+        }
+        updateForegroundNotification()
+        return started
+    }
+
+    private fun onSharingStopped() {
+        if (shuttingDown) return
+        sessionId++
+        capturer?.stop()
+        mediaProjection = null
+        sharingActive = false
+        captureInFlight = false
+        mainHandler.removeCallbacks(settleAndCapture)
+        restoreBubble()
+        updateForegroundNotification()
+        feedback(R.string.screenshot_sharing_stopped)
     }
 
     private fun onBubbleTap() {
         if (shuttingDown || captureInFlight) return
-        if (mediaProjection == null) {
-            feedback(R.string.screenshot_failed)
+        if (mediaProjection == null || capturer?.isActive != true) {
+            requestConsent()
             return
         }
         captureInFlight = true
+        shotPreview?.hide()
         try {
             bubbleWindow?.setAttached(false)
         } catch (e: RuntimeException) {
@@ -227,11 +279,39 @@ class OverlayService : Service() {
         mainHandler.postDelayed(settleAndCapture, CAPTURE_SETTLE_MS)
     }
 
-    private fun onCaptureFinished(success: Boolean) {
+    private fun onCaptureFinished(thumbnail: Bitmap?, uri: Uri?) {
         captureInFlight = false
-        if (shuttingDown) return
+        if (shuttingDown) {
+            thumbnail?.recycle()
+            return
+        }
         restoreBubble()
-        feedback(if (success) R.string.screenshot_saved else R.string.screenshot_failed)
+        if (uri != null && thumbnail != null) {
+            shotPreview?.show(thumbnail) { openPreview(uri) }
+            feedbackSaved(uri)
+        } else {
+            thumbnail?.recycle()
+            feedback(R.string.screenshot_failed)
+        }
+    }
+
+    private fun requestConsent() {
+        try {
+            startActivity(
+                Intent(this, CaptureConsentActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not ask for screen capture consent", e)
+            feedback(R.string.screenshot_sharing_stopped)
+        }
+    }
+
+    private fun openPreview(uri: Uri) {
+        try {
+            startActivity(PreviewActivity.intent(this, uri))
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "Could not open the screenshot", e)
+        }
     }
 
     private fun restoreBubble() {
@@ -271,7 +351,8 @@ class OverlayService : Service() {
         if (!shuttingDown) {
             shuttingDown = true
             mainHandler.removeCallbacks(settleAndCapture)
-            capturer?.cancel()
+            shotPreview?.hide()
+            capturer?.stop()
             releaseProjection()
         }
         if (inForeground) {
@@ -283,11 +364,16 @@ class OverlayService : Service() {
 
     private fun releaseProjection() {
         val projection = mediaProjection ?: return
+        sessionId++
         mediaProjection = null
-        try {
-            projection.unregisterCallback(projectionCallback)
-        } catch (e: RuntimeException) {
-            Log.w(TAG, "Projection callback was already removed", e)
+        val callback = projectionCallback
+        projectionCallback = null
+        if (callback != null) {
+            try {
+                projection.unregisterCallback(callback)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "Projection callback was already removed", e)
+            }
         }
         try {
             projection.stop()
@@ -297,13 +383,20 @@ class OverlayService : Service() {
     }
 
     private fun feedback(messageRes: Int) {
-        val message = getString(messageRes)
+        notifyResult(getString(messageRes), launcherIntent(this))
+    }
+
+    private fun feedbackSaved(uri: Uri) {
+        notifyResult(getString(R.string.screenshot_saved), PreviewActivity.intent(this, uri))
+    }
+
+    private fun notifyResult(message: String, openIntent: Intent) {
         Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val open = PendingIntent.getActivity(
             this,
             REQUEST_RESULT,
-            launcherIntent(this),
+            openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
@@ -360,7 +453,15 @@ class OverlayService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bubble)
             .setContentTitle(getString(R.string.notification_title))
-            .setContentText(getString(R.string.notification_text))
+            .setContentText(
+                getString(
+                    if (sharingActive) {
+                        R.string.notification_text
+                    } else {
+                        R.string.notification_sharing_stopped
+                    },
+                ),
+            )
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
@@ -368,6 +469,12 @@ class OverlayService : Service() {
             .setContentIntent(content)
             .addAction(0, getString(R.string.notification_stop), stop)
             .build()
+    }
+
+    private fun updateForegroundNotification() {
+        if (!inForeground) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        manager.notify(NOTIFICATION_ID, buildNotification())
     }
 
     companion object {
