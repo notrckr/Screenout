@@ -2,21 +2,29 @@
 <resources>
     <string name="app_name">Screenout</string>
     <string name="screen_title">Screenout</string>
-    <string name="disclosure">Show a bubble over other apps. Drag it anywhere. When you let go, it snaps to the nearer side of the screen. Tap it to come back here. A notification stays up while the bubble is on. On Android 13 and later, Screenout asks for notification permission so that notice can be shown.</string>
+    <string name="disclosure">Show a bubble over other apps. Drag it, and it snaps to the nearer side of the screen. Tap it to save a screenshot in Pictures/Screenout. The bubble hides while the picture is taken. Long-press the bubble, or tap the notification, to open Screenout. Android will ask you to share the screen before the bubble appears. Hide the bubble to stop sharing. Screenshots stay on this device and are not uploaded.</string>
     <string name="oem_note">Some phones, including Xiaomi, Oppo, and Vivo, also need a separate pop-up window or battery setting. Without it, the system can remove the bubble.</string>
     <string name="show_bubble">Show bubble</string>
     <string name="hide_bubble">Hide bubble</string>
     <string name="allow_overlay">Allow drawing over other apps</string>
-    <string name="status_running">The bubble is on.</string>
-    <string name="status_running_notifications_off">The bubble is on. Notification permission is off, so the ongoing notice may be hidden.</string>
+    <string name="status_running">The bubble is on. Tap it for a screenshot. Long-press it to open Screenout.</string>
+    <string name="status_running_notifications_off">The bubble is on. Notification permission is off, so notices may be hidden. Tap the bubble for a screenshot.</string>
     <string name="status_stopped">The bubble is off.</string>
     <string name="status_permission">Android needs permission to draw over other apps. You will be taken to Settings.</string>
-    <string name="status_start_failed">The bubble did not start. Allow drawing over other apps, then try again.</string>
+    <string name="status_projection_denied">Screen capture was not allowed. The bubble stays off until you allow it.</string>
+    <string name="status_storage_denied">Storage permission is off, so a screenshot cannot be saved. Allow it and try again.</string>
+    <string name="status_start_failed">The bubble did not start. Allow drawing over other apps and screen capture, then try again.</string>
     <string name="settings_unavailable">This device did not open overlay settings. Allow Screenout to display over other apps from system settings.</string>
     <string name="overlay_channel_name">Bubble</string>
     <string name="overlay_channel_description">Shown while the Screenout bubble is on screen.</string>
+    <string name="result_channel_name">Screenshots</string>
+    <string name="result_channel_description">Tells you whether a screenshot was saved.</string>
     <string name="notification_title">Bubble is on</string>
-    <string name="notification_text">Drag the bubble to either edge. Tap it to open Screenout.</string>
+    <string name="notification_text">Tap the bubble for a screenshot. Long-press it, or tap here, to open Screenout.</string>
     <string name="notification_stop">Hide bubble</string>
-    <string name="bubble_content_description">Screenout bubble. Drag to move. Tap to open Screenout.</string>
+    <string name="bubble_content_description">Screenout bubble. Drag to move. Tap to take a screenshot. Long-press to open Screenout.</string>
+    <string name="screenshot_saved">Screenshot saved to Pictures/Screenout</string>
+    <string name="screenshot_failed">Couldn\'t take the screenshot</string>
+    <string name="screenshot_sharing_stopped">Screen sharing stopped</string>
+    <string name="open_app_failed">Couldn\'t open Screenout. Use the notification instead.</string>
 </resources>
