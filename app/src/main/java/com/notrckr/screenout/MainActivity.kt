@@ -2,6 +2,8 @@ package com.notrckr.screenout
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.projection.MediaProjectionManager
@@ -12,6 +14,7 @@ import android.util.Log
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
@@ -103,6 +106,7 @@ class MainActivity : AppCompatActivity() {
         }
         ViewCompat.requestApplyInsets(binding.root)
         binding.toggleButton.setOnClickListener { onToggle() }
+        binding.copyCrashButton.setOnClickListener { copyCrash() }
         refreshUi()
     }
 
@@ -249,6 +253,17 @@ class MainActivity : AppCompatActivity() {
             },
         )
         binding.statusText.setText(statusMessage(running, canDraw))
+        val crash = CrashLog.read(this)
+        binding.crashSection.visibility = if (crash == null) android.view.View.GONE else android.view.View.VISIBLE
+        binding.crashText.text = crash.orEmpty()
+    }
+
+    private fun copyCrash() {
+        val text = binding.crashText.text?.toString().orEmpty()
+        if (text.isEmpty()) return
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("Screenout crash", text))
+        Toast.makeText(this, R.string.last_crash_copied, Toast.LENGTH_SHORT).show()
     }
 
     private fun statusMessage(running: Boolean, canDraw: Boolean): Int {

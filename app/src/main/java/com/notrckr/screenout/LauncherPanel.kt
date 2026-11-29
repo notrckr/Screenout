@@ -31,7 +31,13 @@ internal class LauncherPanel(private val context: Context) {
     private val store = LauncherStore.create(context)
     private var root: View? = null
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
-        if (root != null) bindGrid()
+        if (root != null) {
+            try {
+                bindGrid()
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not refresh the launcher", e)
+            }
+        }
     }
 
     val isShowing: Boolean
@@ -80,7 +86,11 @@ internal class LauncherPanel(private val context: Context) {
         view.requestFocus()
         placeCard(view, anchor, params)
         store.register(prefsListener)
-        bindGrid()
+        try {
+            bindGrid()
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not fill the launcher", e)
+        }
         Log.i(TAG, "Launcher shown ${params.width}x${params.height}")
     }
 
@@ -148,7 +158,8 @@ internal class LauncherPanel(private val context: Context) {
             layoutParams = LinearLayout.LayoutParams(size, size)
             try {
                 setImageDrawable(context.packageManager.getApplicationIcon(packageName))
-            } catch (e: PackageManager.NameNotFoundException) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not load app icon", e)
                 setImageResource(R.drawable.ic_stat_bubble)
             }
         }
@@ -163,7 +174,8 @@ internal class LauncherPanel(private val context: Context) {
                 context.packageManager.getApplicationLabel(
                     context.packageManager.getApplicationInfo(packageName, 0),
                 )
-            } catch (e: PackageManager.NameNotFoundException) {
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not load app label", e)
                 packageName
             }
             textSize = 11f
@@ -202,8 +214,13 @@ internal class LauncherPanel(private val context: Context) {
         }
         val icon = ImageView(context).apply {
             layoutParams = FrameLayout.LayoutParams(iconSize, iconSize)
-            val bitmap = ShortcutIcons.decode(context, record.iconFile)
-            if (bitmap != null) setImageBitmap(bitmap) else setImageResource(R.drawable.ic_stat_bubble)
+            try {
+                val bitmap = ShortcutIcons.decode(context, record.iconFile)
+                if (bitmap != null) setImageBitmap(bitmap) else setImageResource(R.drawable.ic_stat_bubble)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not show shortcut icon", e)
+                setImageResource(R.drawable.ic_stat_bubble)
+            }
         }
         frame.addView(icon)
         if (record.sourcePackage.isNotEmpty()) {
@@ -214,7 +231,8 @@ internal class LauncherPanel(private val context: Context) {
                 }
                 try {
                     setImageDrawable(context.packageManager.getApplicationIcon(record.sourcePackage))
-                } catch (e: PackageManager.NameNotFoundException) {
+                } catch (e: Exception) {
+                    Log.w(TAG, "Could not load shortcut badge", e)
                     visibility = View.GONE
                 }
             }

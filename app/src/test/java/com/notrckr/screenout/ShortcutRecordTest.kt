@@ -43,6 +43,14 @@ class ShortcutRecordTest {
     }
 
     @Test
+    fun skipsALineWithABrokenEscape() {
+        assertEquals(
+            emptyList<ShortcutRecord>(),
+            ShortcutRecords.decode("bad\t%\tintent:#Intent;end\t\t\thost"),
+        )
+    }
+
+    @Test
     fun rejectsIconPaths() {
         assertEquals("pin.png", ShortcutRecords.safeIconFile("pin.png"))
         assertNull(ShortcutRecords.safeIconFile("../pin.png"))

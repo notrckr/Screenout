@@ -42,7 +42,11 @@ internal object ShortcutRecords {
         return raw.lineSequence().mapNotNull { line ->
             val parts = line.split('\t')
             if (parts.size != 6) return@mapNotNull null
-            val values = parts.map { URLDecoder.decode(it, CHARSET) }
+            val values = try {
+                parts.map { URLDecoder.decode(it, CHARSET) }
+            } catch (e: IllegalArgumentException) {
+                return@mapNotNull null
+            }
             val id = values[0].trim()
             val intentUri = values[2]
             val hostId = values[5].trim()
