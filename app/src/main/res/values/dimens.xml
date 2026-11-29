@@ -10,4 +10,8 @@
     <dimen name="preview_max_width">128dp</dimen>
     <dimen name="preview_max_height">180dp</dimen>
     <dimen name="preview_margin">72dp</dimen>
+    <dimen name="launcher_width">240dp</dimen>
+    <dimen name="launcher_list_height">220dp</dimen>
+    <dimen name="launcher_cell">72dp</dimen>
+    <dimen name="launcher_icon">36dp</dimen>
 </resources>

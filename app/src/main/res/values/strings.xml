@@ -7,7 +7,7 @@
     <string name="show_bubble">Show bubble</string>
     <string name="hide_bubble">Hide bubble</string>
     <string name="allow_overlay">Allow drawing over other apps</string>
-    <string name="status_running">The bubble is on. Tap it for a screenshot. Long-press it to open Screenout.</string>
+    <string name="status_running">The bubble is on. Tap it for a screenshot. Long-press it for your apps.</string>
     <string name="status_running_notifications_off">The bubble is on. Notification permission is off, so notices may be hidden. Tap the bubble for a screenshot.</string>
     <string name="status_stopped">The bubble is off.</string>
     <string name="status_permission">Android needs permission to draw over other apps. You will be taken to Settings.</string>
@@ -22,7 +22,13 @@
     <string name="notification_title">Bubble is on</string>
     <string name="notification_text">Tap the bubble for a screenshot. Long-press it, or tap here, to open Screenout.</string>
     <string name="notification_stop">Hide bubble</string>
-    <string name="bubble_content_description">Screenout bubble. Drag to move. Tap to take a screenshot. Long-press to open Screenout.</string>
+    <string name="bubble_content_description">Screenout bubble. Drag to move. Tap to take a screenshot. Long-press for your apps.</string>
+    <string name="launcher_title">Apps</string>
+    <string name="launcher_add">Add</string>
+    <string name="launcher_search">Search apps</string>
+    <string name="launcher_removed">Removed from the bubble</string>
+    <string name="launcher_open_failed">Couldn\'t open that app</string>
+    <string name="launcher_open_screenout">Screenout settings</string>
     <string name="screenshot_saved">Screenshot saved to Pictures/Screenout</string>
     <string name="screenshot_failed">Couldn\'t take the screenshot</string>
     <string name="screenshot_failed_reason">Couldn\'t take the screenshot. %1$s</string>
