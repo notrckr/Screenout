@@ -12,8 +12,8 @@ android {
         // TYPE_APPLICATION_OVERLAY exists from API 26. The repo had no prior minSdk.
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.4"
+        versionCode = 7
+        versionName = "1.4.1"
     }
 
     buildTypes {

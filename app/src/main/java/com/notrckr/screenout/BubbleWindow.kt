@@ -3,7 +3,6 @@ package com.notrckr.screenout
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.os.Build
 import android.util.DisplayMetrics
@@ -297,23 +296,10 @@ internal class BubbleWindow(
     }
 
     private fun newLayoutParams(size: Int): WindowManager.LayoutParams {
-        return WindowManager.LayoutParams(
-            size,
-            size,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            // Physical screen edges, not layout direction. The bubble snaps left or right.
-            @SuppressLint("RtlHardcoded")
-            gravity = Gravity.TOP or Gravity.LEFT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                layoutInDisplayCutoutMode =
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            }
-        }
+        // Physical screen edges, not layout direction. The bubble snaps left or right.
+        @SuppressLint("RtlHardcoded")
+        val gravity = Gravity.TOP or Gravity.LEFT
+        return OverlayWindow.layoutParams(width = size, height = size, gravity = gravity)
     }
 
     private fun refreshFrame() {
