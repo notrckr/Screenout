@@ -18,6 +18,7 @@ import android.widget.Filterable
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -38,6 +39,7 @@ class AppPickerActivity : AppCompatActivity() {
     private lateinit var apps: AppAdapter
     private lateinit var shortcuts: ShortcutAdapter
     private var showingApps = true
+    private var shortcutsLoaded = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,10 +51,14 @@ class AppPickerActivity : AppCompatActivity() {
             view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
             insets
         }
-        val chosen = LauncherStore.create(this).read().packages().toSet()
-        val launchable = launchableApps().filter { it.packageName !in chosen && it.packageName != packageName }
-        apps = AppAdapter(launchable)
-        shortcuts = ShortcutAdapter(shortcutChoices())
+        val chosen = try {
+            LauncherStore.create(this).read().packages().toSet()
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not read pinned apps", e)
+            emptySet()
+        }
+        apps = AppAdapter(launchableApps().filter { it.packageName !in chosen && it.packageName != packageName })
+        shortcuts = ShortcutAdapter(emptyList())
         binding.pickerTabs.addTab(binding.pickerTabs.newTab().setText(R.string.launcher_tab_apps))
         binding.pickerTabs.addTab(binding.pickerTabs.newTab().setText(R.string.launcher_tab_shortcuts))
         binding.pickerTabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
@@ -75,6 +81,7 @@ class AppPickerActivity : AppCompatActivity() {
 
     private fun showTab(apps: Boolean) {
         showingApps = apps
+        if (!apps) ensureShortcuts()
         binding.pickerList.adapter = if (apps) this.apps else shortcuts
         binding.pickerSearch.hint = getString(
             if (apps) R.string.launcher_search else R.string.launcher_search_shortcuts,
@@ -83,32 +90,53 @@ class AppPickerActivity : AppCompatActivity() {
         if (apps) this.apps.filter.filter(query) else shortcuts.filter.filter(query)
     }
 
+    private fun ensureShortcuts() {
+        if (shortcutsLoaded) return
+        shortcutsLoaded = true
+        shortcuts = ShortcutAdapter(shortcutChoices())
+    }
+
     private fun onApp(app: LaunchableApp) {
-        val store = LauncherStore.create(this)
-        val catalog = store.read()
-        catalog.add(app.packageName)
-        store.write(catalog)
-        finish()
+        try {
+            val store = LauncherStore.create(this)
+            val catalog = store.read()
+            catalog.add(app.packageName)
+            store.write(catalog)
+            finish()
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not add app", e)
+            Toast.makeText(this, R.string.launcher_add_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun onShortcut(choice: ShortcutChoice) {
         val hostId = choice.hostShortcutId
         if (hostId == null) {
-            startActivity(
-                Intent(this, ShortcutCreateActivity::class.java)
-                    .putExtra(ShortcutCreateActivity.EXTRA_PACKAGE, choice.packageName)
-                    .putExtra(ShortcutCreateActivity.EXTRA_CLASS, choice.className),
-            )
-            finish()
+            try {
+                startActivity(
+                    Intent(this, ShortcutCreateActivity::class.java)
+                        .putExtra(ShortcutCreateActivity.EXTRA_PACKAGE, choice.packageName)
+                        .putExtra(ShortcutCreateActivity.EXTRA_CLASS, choice.className),
+                )
+                finish()
+            } catch (e: Exception) {
+                Log.e(TAG, "Could not open shortcut publisher", e)
+                Toast.makeText(this, R.string.launcher_open_failed, Toast.LENGTH_SHORT).show()
+            }
             return
         }
         val id = UUID.randomUUID().toString()
-        val iconFile = choice.icon?.let { drawable ->
-            val bitmap = ShortcutIcons.bitmapFrom(drawable)
-            val name = ShortcutIcons.save(this, id, bitmap)
-            bitmap.recycle()
-            name
-        }.orEmpty()
+        val iconFile = try {
+            choice.icon?.let { drawable ->
+                val bitmap = ShortcutIcons.bitmapFrom(drawable) ?: return@let null
+                val name = ShortcutIcons.save(this, id, bitmap)
+                bitmap.recycle()
+                name
+            }.orEmpty()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not cache shortcut icon", e)
+            ""
+        }
         val record = ShortcutRecord(
             id = id,
             label = choice.label,
@@ -117,40 +145,57 @@ class AppPickerActivity : AppCompatActivity() {
             sourcePackage = choice.packageName,
             hostShortcutId = hostId,
         )
-        val store = LauncherStore.create(this)
-        val catalog = store.read()
-        if (!catalog.addPin(id)) return
-        store.writeShortcuts(store.readShortcuts() + record)
-        store.write(catalog)
-        finish()
+        try {
+            val store = LauncherStore.create(this)
+            val catalog = store.read()
+            if (!catalog.addPin(id)) return
+            store.writeShortcuts(store.readShortcuts() + record)
+            store.write(catalog)
+            finish()
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not save shortcut", e)
+            Toast.makeText(this, R.string.launcher_add_failed, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun launchableApps(): List<LaunchableApp> {
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = query(intent)
-        return resolved.map { info ->
-            LaunchableApp(
-                packageName = info.activityInfo.packageName,
-                label = info.loadLabel(packageManager).toString(),
-                info = info,
-            )
-        }.sortedBy { it.label.lowercase() }
+        return try {
+            query(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)).mapNotNull { info ->
+                val activity = info.activityInfo ?: return@mapNotNull null
+                LaunchableApp(
+                    packageName = activity.packageName,
+                    label = safeLabel(info, activity.packageName),
+                    info = info,
+                )
+            }.sortedBy { it.label.lowercase() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not list apps", e)
+            Toast.makeText(this, R.string.launcher_add_failed, Toast.LENGTH_SHORT).show()
+            emptyList()
+        }
     }
 
     private fun shortcutChoices(): List<ShortcutChoice> {
-        val creators = query(Intent(Intent.ACTION_CREATE_SHORTCUT))
-            .filter { it.activityInfo.packageName != packageName }
-            .map { info ->
+        return try {
+            val creators = query(Intent(Intent.ACTION_CREATE_SHORTCUT)).mapNotNull { info ->
+                val activity = info.activityInfo ?: return@mapNotNull null
+                if (activity.packageName == packageName) return@mapNotNull null
                 ShortcutChoice(
-                    label = info.loadLabel(packageManager).toString(),
-                    subtitle = info.activityInfo.packageName,
-                    packageName = info.activityInfo.packageName,
-                    className = info.activityInfo.name,
+                    label = safeLabel(info, activity.name.substringAfterLast('.')),
+                    subtitle = activity.packageName,
+                    packageName = activity.packageName,
+                    className = activity.name,
                     hostShortcutId = null,
-                    icon = info.loadIcon(packageManager),
+                    icon = null,
+                    info = info,
                 )
             }
-        return (creators + hostShortcuts()).sortedBy { it.label.lowercase() }
+            (creators + hostShortcuts()).sortedBy { it.label.lowercase() }
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not list shortcuts", e)
+            Toast.makeText(this, R.string.launcher_add_failed, Toast.LENGTH_SHORT).show()
+            emptyList()
+        }
     }
 
     /**
@@ -158,45 +203,75 @@ class AppPickerActivity : AppCompatActivity() {
      * launcher. On a normal install this list is empty.
      */
     private fun hostShortcuts(): List<ShortcutChoice> {
-        val apps = getSystemService(LauncherApps::class.java) ?: return emptyList()
-        if (!apps.hasShortcutHostPermission()) return emptyList()
-        val query = LauncherApps.ShortcutQuery().setQueryFlags(
-            LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
-                LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
-                LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED,
-        )
-        val shortcuts = try {
-            apps.getShortcuts(query, Process.myUserHandle()).orEmpty()
+        return try {
+            val apps = getSystemService(LauncherApps::class.java) ?: return emptyList()
+            if (!apps.hasShortcutHostPermission()) return emptyList()
+            val query = LauncherApps.ShortcutQuery().setQueryFlags(
+                LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or
+                    LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED,
+            )
+            val shortcuts = apps.getShortcuts(query, Process.myUserHandle()).orEmpty()
+            shortcuts.mapNotNull { shortcut ->
+                try {
+                    val packageName = shortcut.`package`
+                    if (packageName == this.packageName) return@mapNotNull null
+                    val label = shortcut.shortLabel?.toString().orEmpty().ifBlank { shortcut.id }
+                    val icon = try {
+                        apps.getShortcutIconDrawable(shortcut, resources.displayMetrics.densityDpi)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    ShortcutChoice(
+                        label = label,
+                        subtitle = packageName,
+                        packageName = packageName,
+                        className = "",
+                        hostShortcutId = shortcut.id,
+                        icon = icon,
+                        info = null,
+                    )
+                } catch (e: Exception) {
+                    Log.w(TAG, "Skipped an unreadable shortcut", e)
+                    null
+                }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Could not read launcher shortcuts", e)
             emptyList()
         }
-        return shortcuts.mapNotNull { shortcut ->
-            val packageName = shortcut.`package`
-            if (packageName == this.packageName) return@mapNotNull null
-            val label = shortcut.shortLabel?.toString().orEmpty().ifBlank { shortcut.id }
-            val icon = try {
-                apps.getShortcutIconDrawable(shortcut, resources.displayMetrics.densityDpi)
-            } catch (e: Exception) {
-                null
-            }
-            ShortcutChoice(
-                label = label,
-                subtitle = packageName,
-                packageName = packageName,
-                className = "",
-                hostShortcutId = shortcut.id,
-                icon = icon,
-            )
-        }
     }
 
     private fun query(intent: Intent): List<ResolveInfo> {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
-        } else {
-            @Suppress("DEPRECATION")
-            packageManager.queryIntentActivities(intent, 0)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.queryIntentActivities(intent, 0)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Package query failed", e)
+            emptyList()
+        }
+    }
+
+    private fun safeLabel(info: ResolveInfo, fallback: String): String {
+        return try {
+            info.loadLabel(packageManager)?.toString()?.trim().orEmpty().ifBlank { fallback }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not load a label", e)
+            fallback
+        }
+    }
+
+    private fun safeIcon(info: ResolveInfo?): Drawable? {
+        if (info == null) return null
+        return try {
+            info.loadIcon(packageManager)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not load an icon", e)
+            null
         }
     }
 
@@ -243,6 +318,7 @@ class AppPickerActivity : AppCompatActivity() {
         val className: String,
         val hostShortcutId: String?,
         val icon: Drawable?,
+        val info: ResolveInfo?,
     )
 
     private inner class AppAdapter(apps: List<LaunchableApp>) : BaseAdapter(), Filterable {
@@ -256,8 +332,13 @@ class AppPickerActivity : AppCompatActivity() {
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val app = shown[position]
-            return row(app.info.loadIcon(packageManager), app.label, "")
+            val app = shown.getOrNull(position) ?: return row(null, "", "")
+            return try {
+                row(safeIcon(app.info), app.label, "")
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not draw an app row", e)
+                row(null, app.label, "")
+            }
         }
 
         override fun getFilter(): Filter = object : Filter() {
@@ -289,8 +370,13 @@ class AppPickerActivity : AppCompatActivity() {
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
-            val choice = shown[position]
-            return row(choice.icon, choice.label, choice.subtitle)
+            val choice = shown.getOrNull(position) ?: return row(null, "", "")
+            return try {
+                row(choice.icon ?: safeIcon(choice.info), choice.label, choice.subtitle)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not draw a shortcut row", e)
+                row(null, choice.label, "")
+            }
         }
 
         override fun getFilter(): Filter = object : Filter() {

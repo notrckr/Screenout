@@ -21,7 +21,14 @@ import java.util.UUID
 class ShortcutCreateActivity : AppCompatActivity() {
     private val creator = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val data = result.data
-        if (result.resultCode == RESULT_OK && data != null) save(data)
+        if (result.resultCode == RESULT_OK && data != null) {
+            try {
+                save(data)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Could not save the created shortcut", t)
+                Toast.makeText(this, R.string.launcher_shortcut_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
         finish()
     }
 
@@ -63,7 +70,12 @@ class ShortcutCreateActivity : AppCompatActivity() {
             return
         }
         val id = UUID.randomUUID().toString()
-        val bitmap = iconBitmap(data)
+        val bitmap = try {
+            iconBitmap(data)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not read shortcut icon", t)
+            null
+        }
         val iconFile = bitmap?.let { ShortcutIcons.save(this, id, it) }.orEmpty()
         bitmap?.recycle()
         val record = ShortcutRecord(
@@ -83,7 +95,14 @@ class ShortcutCreateActivity : AppCompatActivity() {
     private fun iconBitmap(data: Intent): Bitmap? {
         @Suppress("DEPRECATION")
         val raw = data.parcelable(Intent.EXTRA_SHORTCUT_ICON, Bitmap::class.java)
-        if (raw != null) return raw.copy(Bitmap.Config.ARGB_8888, false)
+        if (raw != null) {
+            return try {
+                raw.copy(Bitmap.Config.ARGB_8888, false)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not copy shortcut bitmap", t)
+                null
+            }
+        }
         @Suppress("DEPRECATION")
         val resource = data.parcelable(
             Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
@@ -108,11 +127,17 @@ class ShortcutCreateActivity : AppCompatActivity() {
     }
 
     private fun <T : Parcelable> Intent.parcelable(name: String, type: Class<T>): T? {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            getParcelableExtra(name, type)
-        } else {
-            @Suppress("DEPRECATION")
-            getParcelableExtra(name)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                getParcelableExtra(name, type)
+            } else {
+                @Suppress("DEPRECATION")
+                val value = getParcelableExtra<Parcelable>(name)
+                if (type.isInstance(value)) type.cast(value) else null
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not read shortcut extra $name", t)
+            null
         }
     }
 
