@@ -8,6 +8,8 @@ import android.graphics.Rect
 import android.os.Build
 import android.util.DisplayMetrics
 import android.util.Log
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -16,6 +18,8 @@ import android.view.ViewConfiguration
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
+import android.widget.ImageView
+import androidx.core.content.ContextCompat
 import kotlin.math.roundToInt
 
 /**
@@ -27,17 +31,21 @@ import kotlin.math.roundToInt
 internal class BubbleWindow(
     private val context: Context,
     private val onTap: () -> Unit,
+    private val onLongPress: () -> Unit,
     private val onOverlayUnavailable: () -> Unit,
 ) {
     private val windowManager: WindowManager =
         context.getSystemService(WindowManager::class.java)
             ?: error("WindowManager is not available")
+    private val mainHandler = Handler(Looper.getMainLooper())
     private val dragTracker = DragTracker(ViewConfiguration.get(context).scaledTouchSlop)
     private var bubbleView: View? = null
     private var layoutParams: WindowManager.LayoutParams? = null
     private var snapAnimator: ValueAnimator? = null
     private var frame: Rect = Rect()
     private var reportedLoss = false
+    private var attached = false
+    private var longPressRunnable: Runnable? = null
 
     fun show() {
         if (bubbleView != null) return
@@ -66,23 +74,51 @@ internal class BubbleWindow(
         windowManager.addView(view, params)
         bubbleView = view
         layoutParams = params
+        attached = true
+        applyTheme()
         Log.i(TAG, "Overlay bubble shown")
+    }
+
+    /** Removes the window so a screenshot does not include the bubble. Position is kept. */
+    fun setAttached(attach: Boolean) {
+        if (attach == attached) return
+        val view = bubbleView ?: return
+        val params = layoutParams ?: return
+        if (attach) {
+            applyTheme()
+            windowManager.addView(view, params)
+            attached = true
+        } else {
+            snapAnimator?.cancel()
+            cancelLongPress()
+            try {
+                windowManager.removeView(view)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Bubble view was already detached", e)
+            }
+            attached = false
+        }
     }
 
     fun hide() {
         snapAnimator?.cancel()
         snapAnimator = null
+        cancelLongPress()
         val view = bubbleView ?: return
         bubbleView = null
         layoutParams = null
         view.setOnTouchListener(null)
         view.setOnClickListener(null)
+        view.setOnLongClickListener(null)
         view.animate().cancel()
-        try {
-            windowManager.removeView(view)
-        } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "Bubble view was already detached", e)
+        if (attached) {
+            try {
+                windowManager.removeView(view)
+            } catch (e: IllegalArgumentException) {
+                Log.w(TAG, "Bubble view was already detached", e)
+            }
         }
+        attached = false
         Log.i(TAG, "Overlay bubble removed")
     }
 
@@ -102,34 +138,49 @@ internal class BubbleWindow(
         refreshFrame()
         params.x = if (onRight) frame.right else frame.left
         params.y = frame.top + (fraction * (frame.height() - size).coerceAtLeast(0)).roundToInt()
+        applyTheme()
         snapToEdge(animated = false)
+    }
+
+    private fun applyTheme() {
+        val view = bubbleView ?: return
+        view.findViewById<View>(R.id.bubbleVisual)?.background =
+            ContextCompat.getDrawable(context, R.drawable.bg_bubble)
+        view.findViewById<ImageView>(R.id.bubbleIcon)?.setImageResource(R.drawable.ic_bubble_glyph)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun wireTouch(view: View, params: WindowManager.LayoutParams) {
         view.setOnClickListener { onTap() }
+        view.setOnLongClickListener {
+            onLongPress()
+            true
+        }
         view.setOnTouchListener { touched, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     snapAnimator?.cancel()
                     dragTracker.down(event.rawX, event.rawY, params.x, params.y)
+                    scheduleLongPress(touched)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val moved = dragTracker.move(event.rawX, event.rawY) ?: return@setOnTouchListener true
+                    cancelLongPress()
                     placeWithinFrame(params, moved.first, moved.second)
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    val tap = dragTracker.up()
-                    if (tap) {
-                        touched.performClick()
-                    } else {
-                        snapToEdge(animated = true)
+                    cancelLongPress()
+                    when (dragTracker.up()) {
+                        BubbleGesture.Tap -> touched.performClick()
+                        BubbleGesture.Drag -> snapToEdge(animated = true)
+                        BubbleGesture.LongPress, BubbleGesture.None -> Unit
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    cancelLongPress()
                     val wasDragging = dragTracker.isDragging
                     dragTracker.cancel()
                     if (wasDragging) snapToEdge(animated = true)
@@ -138,6 +189,22 @@ internal class BubbleWindow(
                 else -> false
             }
         }
+    }
+
+    private fun scheduleLongPress(view: View) {
+        cancelLongPress()
+        val runnable = Runnable {
+            if (dragTracker.markLongPress()) {
+                view.performLongClick()
+            }
+        }
+        longPressRunnable = runnable
+        mainHandler.postDelayed(runnable, ViewConfiguration.getLongPressTimeout().toLong())
+    }
+
+    private fun cancelLongPress() {
+        longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+        longPressRunnable = null
     }
 
     private fun placeWithinFrame(params: WindowManager.LayoutParams, x: Int, y: Int) {
@@ -192,6 +259,7 @@ internal class BubbleWindow(
     }
 
     private fun updateLayout() {
+        if (!attached) return
         val view = bubbleView ?: return
         val params = layoutParams ?: return
         try {

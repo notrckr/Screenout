@@ -5,6 +5,7 @@
     android:viewportWidth="24"
     android:viewportHeight="24">
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M12,8A4,4 0,1 1,12 16A4,4 0,1 1,12 8z" />
+        android:fillColor="@color/bubble_icon"
+        android:fillType="evenOdd"
+        android:pathData="M12,4A8,8 0,1 1,12 20A8,8 0,1 1,12 4zM12,7.5A4.5,4.5 0,1 0,12 16.5A4.5,4.5 0,1 0,12 7.5z" />
 </vector>

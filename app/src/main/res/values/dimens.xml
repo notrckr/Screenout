@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <dimen name="bubble_size">64dp</dimen>
+    <dimen name="bubble_size">48dp</dimen>
+    <dimen name="bubble_visual_size">40dp</dimen>
+    <dimen name="bubble_icon_size">16dp</dimen>
     <dimen name="bubble_edge_margin">8dp</dimen>
     <dimen name="screen_padding">24dp</dimen>
     <dimen name="section_spacing">16dp</dimen>
     <dimen name="status_spacing">24dp</dimen>
+    <dimen name="preview_max_width">128dp</dimen>
+    <dimen name="preview_max_height">180dp</dimen>
+    <dimen name="preview_margin">72dp</dimen>
 </resources>

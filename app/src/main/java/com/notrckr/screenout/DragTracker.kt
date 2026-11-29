@@ -3,11 +3,19 @@ package com.notrckr.screenout
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal enum class BubbleGesture {
+    Tap,
+    Drag,
+    LongPress,
+    None,
+}
+
 /**
- * Separates a tap from a drag using touch slop.
+ * Separates a tap, a long-press, and a drag using touch slop.
  *
  * A gesture that passes slop stays a drag even if the finger returns to the
- * start point, so releasing it snaps instead of opening the app.
+ * start point. [markLongPress] is called by the view when the long-press
+ * timeout fires; a later drag still wins so the bubble can snap.
  * Call only from the main thread.
  */
 internal class DragTracker(private val touchSlopPx: Int) {
@@ -20,6 +28,7 @@ internal class DragTracker(private val touchSlopPx: Int) {
     private var originX = 0
     private var originY = 0
     private var tracking = false
+    private var longPressAccepted = false
 
     var isDragging: Boolean = false
         private set
@@ -31,6 +40,7 @@ internal class DragTracker(private val touchSlopPx: Int) {
         this.originY = originY
         tracking = true
         isDragging = false
+        longPressAccepted = false
     }
 
     /** New bubble position once the finger has passed touch slop, otherwise null. */
@@ -45,17 +55,32 @@ internal class DragTracker(private val touchSlopPx: Int) {
         return Pair(originX + dx.roundToInt(), originY + dy.roundToInt())
     }
 
-    /** @return true when the finished gesture should count as a tap. */
-    fun up(): Boolean {
-        if (!tracking) return false
-        val tap = !isDragging
+    /**
+     * Accept a long-press only while the finger is still down and has not
+     * started a drag. Returns false when the timeout should be ignored.
+     */
+    fun markLongPress(): Boolean {
+        if (!tracking || isDragging || longPressAccepted) return false
+        longPressAccepted = true
+        return true
+    }
+
+    fun up(): BubbleGesture {
+        if (!tracking) return BubbleGesture.None
+        val gesture = when {
+            isDragging -> BubbleGesture.Drag
+            longPressAccepted -> BubbleGesture.LongPress
+            else -> BubbleGesture.Tap
+        }
         tracking = false
         isDragging = false
-        return tap
+        longPressAccepted = false
+        return gesture
     }
 
     fun cancel() {
         tracking = false
         isDragging = false
+        longPressAccepted = false
     }
 }

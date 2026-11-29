@@ -1,32 +1,39 @@
 package com.notrckr.screenout
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
 import androidx.activity.enableEdgeToEdge
-import androidx.core.net.toUri
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.notrckr.screenout.databinding.ActivityMainBinding
 
 /**
- * Launcher screen. The bubble is started only after the user asks for it.
- * Drawing over other apps is a special setting, not a runtime permission dialog.
- * Notification permission is requested on Android 13+ and is not required to keep
- * the bubble up; the foreground service still runs if the user denies it.
+ * Launcher screen. The bubble starts only after the user asks for it.
+ * Overlay permission is a special setting. Notification permission is requested
+ * on Android 13+ and is not required to keep the bubble up. On API 26–28,
+ * storage permission is required to save the PNG. Screen capture consent is
+ * the system MediaProjection dialog and is required before the service starts.
  */
 class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private var awaitingOverlayGrant = false
     private var notificationRequestInFlight = false
+    private var storageRequestInFlight = false
+    private var projectionRequestInFlight = false
     private var settingsUnavailable = false
+    private var storageDenied = false
+    private var projectionDenied = false
 
     private val runningListener: (Boolean) -> Unit = { refreshUi() }
 
@@ -35,7 +42,7 @@ class MainActivity : AppCompatActivity() {
     ) {
         awaitingOverlayGrant = false
         if (Settings.canDrawOverlays(this)) {
-            ensureNotificationPermissionAndStart()
+            continueStartChain()
         } else {
             refreshUi()
         }
@@ -45,8 +52,32 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { _ ->
         notificationRequestInFlight = false
-        if (Settings.canDrawOverlays(this)) {
-            OverlayService.start(this)
+        continueStartChain(skipNotificationRequest = true)
+    }
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        storageRequestInFlight = false
+        if (granted) {
+            storageDenied = false
+            continueStartChain(skipNotificationRequest = true)
+        } else {
+            storageDenied = true
+            refreshUi()
+        }
+    }
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        projectionRequestInFlight = false
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null && Settings.canDrawOverlays(this)) {
+            projectionDenied = false
+            OverlayService.startWithConsent(this, result.resultCode, data)
+        } else {
+            projectionDenied = true
         }
         refreshUi()
     }
@@ -58,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         awaitingOverlayGrant = savedInstanceState?.getBoolean(KEY_AWAITING_OVERLAY) == true
         settingsUnavailable = savedInstanceState?.getBoolean(KEY_SETTINGS_UNAVAILABLE) == true
+        projectionRequestInFlight = savedInstanceState?.getBoolean(KEY_PROJECTION_IN_FLIGHT) == true
         ViewCompat.setOnApplyWindowInsetsListener(binding.root) { view, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             val extra = resources.getDimensionPixelSize(R.dimen.screen_padding)
@@ -78,17 +110,16 @@ class MainActivity : AppCompatActivity() {
         super.onSaveInstanceState(outState)
         outState.putBoolean(KEY_AWAITING_OVERLAY, awaitingOverlayGrant)
         outState.putBoolean(KEY_SETTINGS_UNAVAILABLE, settingsUnavailable)
+        outState.putBoolean(KEY_PROJECTION_IN_FLIGHT, projectionRequestInFlight)
     }
 
     override fun onStart() {
         super.onStart()
         OverlayService.addRunningListener(runningListener)
-        // super.onStart delivers the settings result first. This covers devices
-        // that return from the overlay screen without delivering a result.
         if (awaitingOverlayGrant) {
             awaitingOverlayGrant = false
             if (Settings.canDrawOverlays(this)) {
-                ensureNotificationPermissionAndStart()
+                continueStartChain()
             } else {
                 refreshUi()
             }
@@ -110,13 +141,23 @@ class MainActivity : AppCompatActivity() {
             OverlayService.stop(this)
             return
         }
-        if (awaitingOverlayGrant || notificationRequestInFlight) return
+        if (
+            awaitingOverlayGrant ||
+            notificationRequestInFlight ||
+            storageRequestInFlight ||
+            projectionRequestInFlight
+        ) {
+            return
+        }
         settingsUnavailable = false
+        storageDenied = false
+        projectionDenied = false
+        OverlayService.clearError()
         if (!Settings.canDrawOverlays(this)) {
             openOverlaySettings()
             return
         }
-        ensureNotificationPermissionAndStart()
+        continueStartChain()
     }
 
     private fun openOverlaySettings() {
@@ -140,17 +181,45 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun ensureNotificationPermissionAndStart() {
-        if (OverlayService.isRunning) return
-        if (needsNotificationPermission()) {
+    private fun continueStartChain(skipNotificationRequest: Boolean = false) {
+        if (OverlayService.isRunning || !Settings.canDrawOverlays(this)) {
+            refreshUi()
+            return
+        }
+        if (!skipNotificationRequest && needsNotificationPermission()) {
             if (!notificationRequestInFlight) {
                 notificationRequestInFlight = true
                 notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             }
             return
         }
-        OverlayService.start(this)
-        refreshUi()
+        if (needsStoragePermission()) {
+            if (!storageRequestInFlight) {
+                storageRequestInFlight = true
+                storagePermissionLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+            return
+        }
+        requestProjectionConsent()
+    }
+
+    private fun requestProjectionConsent() {
+        if (projectionRequestInFlight || OverlayService.isRunning) return
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        if (manager == null) {
+            projectionDenied = true
+            refreshUi()
+            return
+        }
+        projectionRequestInFlight = true
+        try {
+            projectionLauncher.launch(manager.createScreenCaptureIntent())
+        } catch (e: ActivityNotFoundException) {
+            projectionRequestInFlight = false
+            projectionDenied = true
+            refreshUi()
+            Log.w(TAG, "Screen capture consent activity missing", e)
+        }
     }
 
     private fun needsNotificationPermission(): Boolean {
@@ -158,6 +227,14 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.checkSelfPermission(
                 this,
                 android.Manifest.permission.POST_NOTIFICATIONS,
+            ) != PackageManager.PERMISSION_GRANTED
+    }
+
+    private fun needsStoragePermission(): Boolean {
+        return Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+            ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
             ) != PackageManager.PERMISSION_GRANTED
     }
 
@@ -178,9 +255,12 @@ class MainActivity : AppCompatActivity() {
         return when {
             running && needsNotificationPermission() -> R.string.status_running_notifications_off
             running -> R.string.status_running
-            settingsUnavailable -> R.string.settings_unavailable
+            settingsUnavailable && !canDraw -> R.string.settings_unavailable
             !canDraw || OverlayService.lastError == BubbleStartError.OverlayPermission ->
                 R.string.status_permission
+            storageDenied -> R.string.status_storage_denied
+            projectionDenied || OverlayService.lastError == BubbleStartError.Projection ->
+                R.string.status_projection_denied
             OverlayService.lastError == BubbleStartError.Failed -> R.string.status_start_failed
             else -> R.string.status_stopped
         }
@@ -190,5 +270,6 @@ class MainActivity : AppCompatActivity() {
         const val TAG = "MainActivity"
         const val KEY_AWAITING_OVERLAY = "awaiting_overlay"
         const val KEY_SETTINGS_UNAVAILABLE = "settings_unavailable"
+        const val KEY_PROJECTION_IN_FLIGHT = "projection_in_flight"
     }
 }
