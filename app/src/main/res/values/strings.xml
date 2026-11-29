@@ -26,9 +26,14 @@
     <string name="launcher_title">Apps</string>
     <string name="launcher_add">Add</string>
     <string name="launcher_search">Search apps</string>
+    <string name="launcher_search_shortcuts">Search shortcuts</string>
     <string name="launcher_removed">Removed from the bubble</string>
     <string name="launcher_open_failed">Couldn\'t open that app</string>
     <string name="launcher_open_screenout">Screenout settings</string>
+    <string name="launcher_tab_apps">Aplikasi</string>
+    <string name="launcher_tab_shortcuts">Pintasan</string>
+    <string name="launcher_shortcut_blocked">That shortcut was blocked</string>
+    <string name="launcher_shortcut_failed">Couldn\'t open that shortcut</string>
     <string name="screenshot_failed">Couldn\'t take the screenshot</string>
     <string name="screenshot_failed_reason">Couldn\'t take the screenshot. %1$s</string>
     <string name="screenshot_reason_no_display">Screen sharing is not active.</string>

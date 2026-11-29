@@ -13,13 +13,13 @@ import android.util.Log
  * a background activity start, because a service is not a resumed activity.
  */
 internal object AppLaunch {
-    fun start(context: Context, intent: Intent): Boolean {
+    fun start(context: Context, intent: Intent, requestCode: Int = intent.component?.hashCode() ?: 0): Boolean {
         val launch = Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 val pending = PendingIntent.getActivity(
                     context,
-                    launch.component?.hashCode() ?: 0,
+                    requestCode,
                     launch,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )

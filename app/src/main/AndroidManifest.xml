@@ -23,6 +23,9 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <intent>
+            <action android:name="android.intent.action.CREATE_SHORTCUT" />
+        </intent>
     </queries>
 
     <application
@@ -52,6 +55,12 @@
         <activity
             android:name=".AppPickerActivity"
             android:exported="false" />
+
+        <activity
+            android:name=".ShortcutCreateActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/Theme.Screenout.Consent" />
 
         <activity
             android:name=".EditorActivity"

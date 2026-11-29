@@ -19,7 +19,9 @@ class LauncherCatalogTest {
     @Test
     fun roundTripsOrder() {
         val original = listOf("com.a", "com.b", "com.c")
-        val restored = LauncherCatalog(LauncherCatalog.decode(LauncherCatalog.encode(original)))
+        val restored = LauncherCatalog(
+            LauncherCatalog.decode(LauncherCatalog.encode(original.map { LauncherEntry.App(it) })),
+        )
         assertEquals(original, restored.packages())
     }
 
@@ -43,5 +45,28 @@ class LauncherCatalogTest {
     fun decodeDropsBlankLinesAndDuplicates() {
         assertEquals(listOf("com.a", "com.b"), LauncherCatalog.decode("com.a\n\ncom.a\n com.b \n"))
         assertEquals(emptyList<String>(), LauncherCatalog.decode(null))
+    }
+
+    @Test
+    fun pinsSitBesideAppsAndLegacyLinesStillLoad() {
+        val catalog = LauncherCatalog(listOf("com.a"))
+        assertTrue(catalog.addPin("pin-1"))
+        assertTrue(catalog.add("com.b"))
+        assertFalse(catalog.addPin("pin-1"))
+        val restored = LauncherCatalog.fromEntries(
+            LauncherCatalog.decodeEntries(LauncherCatalog.encode(catalog.entries())),
+        )
+        assertEquals(
+            listOf("app:com.a", "pin:pin-1", "app:com.b"),
+            restored.entries().map { entry ->
+                when (entry) {
+                    is LauncherEntry.App -> "app:${entry.packageName}"
+                    is LauncherEntry.Pin -> "pin:${entry.id}"
+                }
+            },
+        )
+        assertEquals(listOf("com.a", "com.b"), LauncherCatalog.decode("com.a\npin:pin-1\ncom.b"))
+        assertTrue(restored.removePin("pin-1"))
+        assertEquals(listOf("com.a", "com.b"), restored.packages())
     }
 }
