@@ -99,12 +99,36 @@ internal class LauncherPanel(private val context: Context) {
     private fun bindGrid() {
         val grid = root?.findViewById<GridLayout>(R.id.launcherGrid) ?: return
         val catalog = store.read()
-        val installed = installedPackages(catalog.packages())
-        if (catalog.retainInstalled(installed).isNotEmpty()) store.write(catalog)
+        val records = store.readShortcuts()
+        val byId = records.associateBy { it.id }
+        val installed = installedPackages(
+            catalog.packages() +
+                records.map { it.sourcePackage } +
+                records.mapNotNull { ShortcutIntentPolicy.targetPackage(it.intentUri) },
+        )
+        val appsRemoved = catalog.retainInstalled(installed).isNotEmpty()
+        val drop = catalog.shortcutIds().filter { id ->
+            val record = byId[id]
+            record == null || !shortcutUsable(record, installed)
+        }
+        if (drop.isNotEmpty()) {
+            drop.forEach { id ->
+                catalog.removePin(id)
+                ShortcutIcons.delete(context, byId[id]?.iconFile)
+            }
+            store.writeShortcuts(records.filter { it.id !in drop.toSet() })
+        }
+        if (appsRemoved || drop.isNotEmpty()) store.write(catalog)
         grid.removeAllViews()
         val cell = context.resources.getDimensionPixelSize(R.dimen.launcher_cell)
-        for (packageName in catalog.packages()) {
-            grid.addView(appCell(packageName, cell))
+        for (entry in catalog.entries()) {
+            when (entry) {
+                is LauncherEntry.App -> grid.addView(appCell(entry.packageName, cell))
+                is LauncherEntry.Pin -> {
+                    val record = byId[entry.id] ?: continue
+                    grid.addView(shortcutCell(record, cell))
+                }
+            }
         }
         grid.addView(addCell(cell))
     }
@@ -162,6 +186,62 @@ internal class LauncherPanel(private val context: Context) {
         return column
     }
 
+    private fun shortcutCell(record: ShortcutRecord, cell: Int): View {
+        val column = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            layoutParams = GridLayout.LayoutParams().apply {
+                width = cell
+                height = GridLayout.LayoutParams.WRAP_CONTENT
+                setMargins(4, 4, 4, 4)
+            }
+        }
+        val iconSize = context.resources.getDimensionPixelSize(R.dimen.launcher_icon)
+        val frame = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(iconSize, iconSize)
+        }
+        val icon = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(iconSize, iconSize)
+            val bitmap = ShortcutIcons.decode(context, record.iconFile)
+            if (bitmap != null) setImageBitmap(bitmap) else setImageResource(R.drawable.ic_stat_bubble)
+        }
+        frame.addView(icon)
+        if (record.sourcePackage.isNotEmpty()) {
+            val badgeSize = context.resources.getDimensionPixelSize(R.dimen.launcher_badge)
+            val badge = ImageView(context).apply {
+                layoutParams = FrameLayout.LayoutParams(badgeSize, badgeSize).apply {
+                    gravity = Gravity.BOTTOM or Gravity.END
+                }
+                try {
+                    setImageDrawable(context.packageManager.getApplicationIcon(record.sourcePackage))
+                } catch (e: PackageManager.NameNotFoundException) {
+                    visibility = View.GONE
+                }
+            }
+            frame.addView(badge)
+        }
+        val label = TextView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            gravity = Gravity.CENTER_HORIZONTAL
+            maxLines = 1
+            text = record.label
+            textSize = 11f
+            setTextColor(context.getColor(R.color.bubble_icon))
+        }
+        column.addView(frame)
+        column.addView(label)
+        column.contentDescription = record.label
+        column.setOnClickListener { launchShortcut(record) }
+        column.setOnLongClickListener {
+            removeShortcut(record)
+            true
+        }
+        return column
+    }
+
     private fun addCell(cell: Int): View {
         val column = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
@@ -197,6 +277,36 @@ internal class LauncherPanel(private val context: Context) {
         column.addView(plus)
         column.addView(caption)
         return column
+    }
+
+    private fun launchShortcut(record: ShortcutRecord) {
+        when (ShortcutLaunch.start(context, record)) {
+            ShortcutLaunch.Outcome.Started -> hide()
+            ShortcutLaunch.Outcome.Blocked -> {
+                Toast.makeText(context, R.string.launcher_shortcut_blocked, Toast.LENGTH_SHORT).show()
+            }
+            ShortcutLaunch.Outcome.Failed -> {
+                Toast.makeText(context, R.string.launcher_shortcut_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun removeShortcut(record: ShortcutRecord) {
+        val catalog = store.read()
+        if (!catalog.removePin(record.id)) return
+        store.write(catalog)
+        store.writeShortcuts(store.readShortcuts().filter { it.id != record.id })
+        ShortcutIcons.delete(context, record.iconFile)
+        Toast.makeText(context, R.string.launcher_removed, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun shortcutUsable(record: ShortcutRecord, installed: Set<String>): Boolean {
+        if (record.hostShortcutId.isNotEmpty()) {
+            return record.sourcePackage.isNotEmpty() && record.sourcePackage in installed
+        }
+        if (ShortcutIntentPolicy.parse(record.intentUri) == null) return false
+        val target = ShortcutIntentPolicy.targetPackage(record.intentUri) ?: return true
+        return target in installed
     }
 
     private fun launchPackage(packageName: String) {
