@@ -309,14 +309,17 @@ class OverlayService : Service() {
                     onDelete = { deleteScreenshot(uri) },
                 )
             }
-            if (previewFailure == null) {
-                notifySaved(uri, thumbnail, getString(R.string.screenshot_saved))
+            val previewShown = previewFailure == null
+            if (ScreenshotResultNotice.idAfterCapture(previewShown) == null) {
+                ScreenshotResultNotice.clear(this)
+                Toast.makeText(applicationContext, R.string.screenshot_saved, Toast.LENGTH_SHORT).show()
             } else {
-                Log.e(TAG, "Result overlay was not shown: $previewFailure")
+                val detail = previewFailure ?: "Result bar was not shown"
+                Log.e(TAG, "Result overlay was not shown: $detail")
                 notifySaved(
                     uri,
                     thumbnail,
-                    getString(R.string.screenshot_reason_preview, previewFailure),
+                    getString(R.string.screenshot_reason_preview, detail),
                 )
                 thumbnail.recycle()
             }
@@ -494,15 +497,18 @@ class OverlayService : Service() {
         val manager = getSystemService(NotificationManager::class.java) ?: return
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val open = PendingIntent.getActivity(this, REQUEST_RESULT, openIntent, flags)
-        val builder = NotificationCompat.Builder(this, RESULT_CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, ScreenshotResultNotice.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_bubble)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setAutoCancel(true)
+            .setOngoing(false)
+            .setSilent(true)
+            .setTimeoutAfter(ScreenshotResultNotice.TIMEOUT_MS)
             .setContentIntent(open)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
         if (thumbnail != null) {
             val icon = thumbnail.copy(thumbnail.config ?: Bitmap.Config.ARGB_8888, false)
             builder.setLargeIcon(icon)
@@ -539,15 +545,17 @@ class OverlayService : Service() {
             }
             manager.createNotificationChannel(channel)
         }
-        if (manager.getNotificationChannel(RESULT_CHANNEL_ID) == null) {
+        manager.deleteNotificationChannel(ScreenshotResultNotice.RETIRED_CHANNEL_ID)
+        if (manager.getNotificationChannel(ScreenshotResultNotice.CHANNEL_ID) == null) {
             val channel = NotificationChannel(
-                RESULT_CHANNEL_ID,
+                ScreenshotResultNotice.CHANNEL_ID,
                 getString(R.string.result_channel_name),
-                NotificationManager.IMPORTANCE_HIGH,
+                NotificationManager.IMPORTANCE_LOW,
             ).apply {
                 description = getString(R.string.result_channel_description)
                 setSound(null, null)
                 enableVibration(false)
+                setShowBadge(false)
             }
             manager.createNotificationChannel(channel)
         }
@@ -596,7 +604,6 @@ class OverlayService : Service() {
     companion object {
         private const val TAG = "OverlayService"
         private const val CHANNEL_ID = "screenout_bubble"
-        private const val RESULT_CHANNEL_ID = "screenout_shots_v2"
         private const val NOTIFICATION_ID = 1001
         private const val REQUEST_OPEN = 1
         private const val REQUEST_STOP = 2
