@@ -63,6 +63,7 @@ class OverlayService : Service() {
     private var sessionId: Int = 0
     private var projectionCallback: MediaProjection.Callback? = null
     private var shotPreview: ShotPreview? = null
+    private var launcherPanel: LauncherPanel? = null
     private var sharingActive: Boolean = false
 
     private val configCallbacks = object : ComponentCallbacks {
@@ -95,6 +96,7 @@ class OverlayService : Service() {
         thread.start()
         captureThread = thread
         shotPreview = ShotPreview(this)
+        launcherPanel = LauncherPanel(this)
         capturer = ScreenCapturer(
             context = this,
             background = Handler(thread.looper),
@@ -192,6 +194,8 @@ class OverlayService : Service() {
         mainHandler.removeCallbacks(settleAndCapture)
         shotPreview?.hide()
         shotPreview = null
+        launcherPanel?.hide()
+        launcherPanel = null
         capturer?.stop()
         capturer = null
         releaseProjection()
@@ -213,7 +217,8 @@ class OverlayService : Service() {
         val window = bubbleWindow ?: BubbleWindow(
             context = this,
             onTap = ::onBubbleTap,
-            onLongPress = ::openLauncher,
+            onLongPress = ::toggleAppLauncher,
+            onDragStarted = { launcherPanel?.hide() },
             onOverlayUnavailable = ::onOverlayUnavailable,
         ).also { bubbleWindow = it }
         window.show()
@@ -268,6 +273,7 @@ class OverlayService : Service() {
         }
         captureInFlight = true
         shotPreview?.hide()
+        launcherPanel?.hide()
         try {
             bubbleWindow?.setAttached(false)
         } catch (e: RuntimeException) {
@@ -385,6 +391,16 @@ class OverlayService : Service() {
         shutdown(latestStartId)
     }
 
+    private fun toggleAppLauncher() {
+        val panel = launcherPanel ?: return
+        if (panel.isShowing) {
+            panel.hide()
+            return
+        }
+        val anchor = bubbleWindow?.anchor() ?: return
+        panel.show(anchor)
+    }
+
     private fun openLauncher() {
         try {
             startActivity(launcherIntent(this))
@@ -409,6 +425,7 @@ class OverlayService : Service() {
             shuttingDown = true
             mainHandler.removeCallbacks(settleAndCapture)
             shotPreview?.hide()
+            launcherPanel?.hide()
             capturer?.stop()
             releaseProjection()
         }

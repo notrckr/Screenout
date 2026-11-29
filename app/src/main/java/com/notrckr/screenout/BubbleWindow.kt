@@ -32,6 +32,7 @@ internal class BubbleWindow(
     private val context: Context,
     private val onTap: () -> Unit,
     private val onLongPress: () -> Unit,
+    private val onDragStarted: () -> Unit,
     private val onOverlayUnavailable: () -> Unit,
 ) {
     private val windowManager: WindowManager =
@@ -46,6 +47,7 @@ internal class BubbleWindow(
     private var reportedLoss = false
     private var attached = false
     private var longPressRunnable: Runnable? = null
+    private var dragNotified = false
 
     fun show() {
         if (bubbleView != null) return
@@ -98,6 +100,11 @@ internal class BubbleWindow(
             }
             attached = false
         }
+    }
+
+    fun anchor(): Rect? {
+        val params = layoutParams ?: return null
+        return Rect(params.x, params.y, params.x + params.width, params.y + params.height)
     }
 
     fun hide() {
@@ -160,6 +167,7 @@ internal class BubbleWindow(
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     snapAnimator?.cancel()
+                    dragNotified = false
                     dragTracker.down(event.rawX, event.rawY, params.x, params.y)
                     scheduleLongPress(touched)
                     true
@@ -167,6 +175,10 @@ internal class BubbleWindow(
                 MotionEvent.ACTION_MOVE -> {
                     val moved = dragTracker.move(event.rawX, event.rawY) ?: return@setOnTouchListener true
                     cancelLongPress()
+                    if (!dragNotified) {
+                        dragNotified = true
+                        onDragStarted()
+                    }
                     placeWithinFrame(params, moved.first, moved.second)
                     true
                 }
