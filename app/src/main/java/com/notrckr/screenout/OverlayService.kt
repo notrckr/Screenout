@@ -362,6 +362,7 @@ class OverlayService : Service() {
 
     private fun deleteScreenshot(uri: Uri): Boolean {
         val removed = ScreenshotStore.delete(this, uri)
+        ScreenshotResultNotice.clearIfDeleted(this, removed)
         Toast.makeText(
             applicationContext,
             if (removed) R.string.screenshot_deleted else R.string.screenshot_delete_failed,
@@ -492,7 +493,7 @@ class OverlayService : Service() {
             builder.addAction(0, getString(R.string.edit_screenshot), edit)
             builder.addAction(0, getString(R.string.share_screenshot), share)
         }
-        manager.notify(RESULT_NOTIFICATION_ID, builder.build())
+        manager.notify(ScreenshotResultNotice.ID, builder.build())
     }
 
     private fun createChannels() {
@@ -567,7 +568,6 @@ class OverlayService : Service() {
         private const val CHANNEL_ID = "screenout_bubble"
         private const val RESULT_CHANNEL_ID = "screenout_shots_v2"
         private const val NOTIFICATION_ID = 1001
-        private const val RESULT_NOTIFICATION_ID = 1002
         private const val REQUEST_OPEN = 1
         private const val REQUEST_STOP = 2
         private const val REQUEST_RESULT = 3

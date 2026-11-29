@@ -60,6 +60,7 @@ class PreviewActivity : AppCompatActivity() {
 
     private fun delete(uri: Uri) {
         val removed = ScreenshotStore.delete(this, uri)
+        ScreenshotResultNotice.clearIfDeleted(this, removed)
         Toast.makeText(
             this,
             if (removed) R.string.screenshot_deleted else R.string.screenshot_delete_failed,
